@@ -1074,11 +1074,27 @@ public final class WardrobeMenu {
         });
     }
 
-    /** Save a player who is leaving, or whose server is stopping, if wardrobe changes of theirs are still on the way. */
+    /** Save a player who is leaving, if wardrobe changes of theirs are still on the way. */
     void saveLeavingPlayer(Player player) {
         String scope = plugin.scopes().scopeFor(player);
         if (scope != null && plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
             savePlayer(player);
+        }
+    }
+
+    /**
+     * As {@link #saveLeavingPlayer}, on disable. RoyalSkyblock answers a finished save on the next tick, and
+     * there is none any more. A second request within a second of the first is folded into a save still to
+     * come, which now is the one RoyalSkyblock makes when it is disabled, after this plugin: that one answers
+     * directly.
+     */
+    void saveOnDisable(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        if (scope != null && plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
+            savePlayer(player);
+            if (plugin.skyblockSave().isActive()) {
+                savePlayer(player);
+            }
         }
     }
 

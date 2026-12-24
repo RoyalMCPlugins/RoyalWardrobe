@@ -387,7 +387,7 @@ public final class WardrobeSessions implements Listener {
             });
         }
         for (Player player : plugin.getServer().getOnlinePlayers()) {
-            plugin.menu().saveLeavingPlayer(player);
+            plugin.menu().saveOnDisable(player);
             owners.add(player.getUniqueId());
         }
         // behind every flush: storage keeps back any owner with a write that still failed

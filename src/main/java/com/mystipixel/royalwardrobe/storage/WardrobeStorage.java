@@ -66,6 +66,9 @@ public final class WardrobeStorage {
     private static final Duration HANDOFF_WAIT = Duration.ofSeconds(5);
     private static final Duration HANDOFF_STALE = Duration.ofSeconds(60);
 
+    // a locked SQLite file is waited for 5 s per attempt; a write that still fails is retried later anyway
+    private static final int WRITE_ATTEMPTS = 2;
+
     // a write waiting longer than this for the database locks the wardrobe until it is through
     private static final long SLOW_MILLIS = 3000;
 
@@ -115,7 +118,7 @@ public final class WardrobeStorage {
                     .sqliteFile("wardrobe.db")
                     .mysqlDatabase("royalwardrobe")
                     .build(), plugin.getDataFolder(), plugin.getLogger());
-            this.db = database.tx();
+            this.db = new TxRunner(database.dataSource(), WRITE_ATTEMPTS);
             this.writer = Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "RoyalWardrobe-writer");
                 t.setDaemon(false);              // must finish its queue before the JVM exits
@@ -545,7 +548,12 @@ public final class WardrobeStorage {
         long mark = writes.mark(key);
         return () -> {
             if (writes.playerSaved(key, mark)) {
-                submit(this::writeRecovery);
+                // not on the writer thread: that may be stuck on the very outage this is about
+                if (plugin.isEnabled()) {
+                    plugin.getServer().getScheduler().runTaskAsynchronously(plugin, this::writeRecovery);
+                } else {
+                    writeRecovery();
+                }
             }
         };
     }
@@ -978,7 +986,8 @@ public final class WardrobeStorage {
                 if (!writer.awaitTermination(15, TimeUnit.SECONDS)) {
                     gaveUp = true;
                     writer.shutdownNow();
-                    writer.awaitTermination(2, TimeUnit.SECONDS);
+                    // a wait for a locked SQLite file can't be interrupted; it ends within 5 s
+                    writer.awaitTermination(6, TimeUnit.SECONDS);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
