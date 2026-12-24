@@ -16,6 +16,7 @@ import com.mystipixel.royalcommon.storage.SqlFailures;
 import com.mystipixel.royalcommon.storage.TxRunner;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.MemoryConfiguration;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
@@ -77,6 +78,9 @@ public final class WardrobeStorage {
     private final UnsavedWrites writes = new UnsavedWrites();
     // held while a snapshot of the unsaved writes goes to disk, so an older one never lands last
     private final Object recoveryOrder = new Object();
+    // set by shutdown() and kept: a write or a player save that ends after it must not shorten the file again
+    private volatile boolean keepEverything;
+    private volatile boolean playersAlwaysSaved;
     // set by shutdown(): once the database has failed, the rest of the queue is not tried against it
     private volatile boolean draining;
     private volatile boolean gaveUp;
@@ -85,6 +89,8 @@ public final class WardrobeStorage {
     // writer thread only: wardrobes with a failed write not yet landed, so the table is behind the player.
     // Cleared by settled(), never by a later save of other slots.
     private final java.util.Set<UnsavedWrites.Key> unsaved = new java.util.HashSet<>();
+    // writer thread only: the last write that failed while it may have been committing, per wardrobe
+    private final Map<UnsavedWrites.Key, List<RecoveryFile.StoredSlot>> maybeWritten = new java.util.HashMap<>();
     // writer thread only: players who left but whose markSaved failed; retried by tick()
     private final java.util.Set<UUID> releasing = new java.util.HashSet<>();
 
@@ -122,7 +128,7 @@ public final class WardrobeStorage {
                 duplicates.createTable();
             }
             replayUnsaved();
-            runMoves((move, sets) -> { });
+            runMoves(recovery.moves(), (move, sets) -> { });
             return true;
         } catch (BadYamlException | SQLException | IOException e) {
             plugin.getLogger().severe("RoyalWardrobe storage could not start: " + e.getMessage());
@@ -240,6 +246,7 @@ public final class WardrobeStorage {
             return;                              // released once the failed write lands or is dropped
         }
         known.keySet().removeIf(key -> key.owner().equals(owner));
+        maybeWritten.keySet().removeIf(key -> key.owner().equals(owner));
         releasing.add(owner);
         markSaved(owner);
     }
@@ -298,12 +305,14 @@ public final class WardrobeStorage {
         try {
             // before the read: a quit on this server queued ahead of this load has released the player by now
             handoff.markActive(owner);
+            releasing.remove(owner);             // back before the release of their last visit got through
             try (Connection c = database.dataSource().getConnection()) {
                 // version first: a write landing between the two reads leaves it behind, so the next save
                 // is refused rather than written over rows this server never saw
                 long version = readVersion(c, owner, scope, "");
                 rows = readRows(c, owner, scope);
                 known.put(new UnsavedWrites.Key(owner, scope), version);
+                maybeWritten.remove(new UnsavedWrites.Key(owner, scope));
             }
         } catch (Exception e) {
             plugin.getLogger().log(Level.SEVERE, "Failed to load wardrobe for " + owner + "/" + scope, e);
@@ -386,15 +395,16 @@ public final class WardrobeStorage {
         }
     }
 
+    /** What a save is for. NAME: no gear moved. RETRY: the same state as an earlier save that failed. */
+    public enum Change { GEAR, NAME, RETRY }
+
     /**
      * Queue a save of several slots, all or nothing. Until it is in the table the change is remembered, so
      * a stop during an outage doesn't lose it. {@code done} runs on the writer thread. Main thread.
-     *
-     * @param retry the same state as an earlier save that failed
      */
-    public void save(UUID owner, String scope, List<SlotWrite> slots, boolean retry, Consumer<SaveResult> done) {
+    public void save(UUID owner, String scope, List<SlotWrite> slots, Change change, Consumer<SaveResult> done) {
         UnsavedWrites.Key key = new UnsavedWrites.Key(owner, scope);
-        writes.queued(key, slots, retry, System.nanoTime());
+        writes.queued(key, slots, change == Change.RETRY, System.nanoTime());
         submit(() -> {
             SaveResult result = saveAll(owner, scope, slots);
             boolean rewrite;
@@ -402,13 +412,13 @@ public final class WardrobeStorage {
                 writes.failed(key);
                 rewrite = true;
             } else {
-                if (result == SaveResult.CONFLICT) {
-                    hold(owner, scope, stored(slots), RecoveryFile.Reason.CONFLICT);
+                if (result == SaveResult.CONFLICT && change != Change.NAME) {
+                    hold(key, stored(slots));
                 }
                 rewrite = writes.settled(key, slots);
             }
             if (rewrite) {
-                writeRecovery(false, false);
+                writeRecovery();
             }
             done.accept(result);
         });
@@ -424,13 +434,19 @@ public final class WardrobeStorage {
      * then may their unsaved wardrobe changes be stored at the next start: with an older inventory on the
      * other side they would copy or lose gear.
      */
-    public Runnable playerSave(UUID owner) {
-        Map<UnsavedWrites.Key, Long> marks = writes.mark(owner);
+    public Runnable playerSave(UUID owner, String scope) {
+        UnsavedWrites.Key key = new UnsavedWrites.Key(owner, scope);
+        long mark = writes.mark(key);
         return () -> {
-            if (!marks.isEmpty() && writes.playerSaved(marks)) {
-                submit(() -> writeRecovery(false, false));
+            if (writes.playerSaved(key, mark)) {
+                submit(this::writeRecovery);
             }
         };
+    }
+
+    /** Whether this wardrobe has changes on the way whose player side isn't known to be saved. */
+    public boolean needsPlayerSave(UUID owner, String scope) {
+        return writes.needsPlayerSave(new UnsavedWrites.Key(owner, scope));
     }
 
     /** Gear that could not be put back by itself, for {@code /wardrobe failed}. */
@@ -438,10 +454,10 @@ public final class WardrobeStorage {
         return recovery;
     }
 
-    private void writeRecovery(boolean everything, boolean playersAlwaysSaved) {
+    private void writeRecovery() {
         synchronized (recoveryOrder) {
             List<RecoveryFile.Unsaved> unsavedNow = new ArrayList<>();
-            for (UnsavedWrites.Pending p : writes.pending(known, everything, playersAlwaysSaved)) {
+            for (UnsavedWrites.Pending p : writes.pending(known, keepEverything, playersAlwaysSaved)) {
                 unsavedNow.add(new RecoveryFile.Unsaved(p.key().owner(), p.key().scope(), p.version(), p.playerSaved(),
                         stored(p.writes())));
             }
@@ -454,12 +470,61 @@ public final class WardrobeStorage {
         }
     }
 
-    private void hold(UUID owner, String scope, List<RecoveryFile.StoredSlot> slots, RecoveryFile.Reason reason) {
+    private void hold(UnsavedWrites.Key key, List<RecoveryFile.StoredSlot> slots) {
         try {
-            recovery.hold(owner, scope, slots, reason, System.currentTimeMillis());
+            recovery.hold(key.owner(), key.scope(), withoutStored(key.owner(), key.scope(), slots),
+                    RecoveryFile.Reason.CONFLICT, known.getOrDefault(key, -1L), System.currentTimeMillis());
         } catch (IOException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not write " + RecoveryFile.NAME + ". This gear is in memory only: "
-                    + owner + "/" + scope + " " + slots, e);
+                    + key.owner() + "/" + key.scope() + " " + slots, e);
+        }
+    }
+
+    // a refused change holds the slot's whole contents: leave out the pieces the table has in that slot
+    // anyway, or handing the rest back would copy them
+    private List<RecoveryFile.StoredSlot> withoutStored(UUID owner, String scope, List<RecoveryFile.StoredSlot> slots) {
+        if (slots.stream().allMatch(slot -> slot.armor().isBlank())) {
+            return slots;
+        }
+        List<RecoveryFile.StoredSlot> rows;
+        try (Connection c = database.dataSource().getConnection()) {
+            rows = readRows(c, owner, scope);
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.WARNING, "Could not compare the held gear of " + owner + "/" + scope
+                    + " with the database; check it for pieces the wardrobe still has.", e);
+            return slots;
+        }
+        List<RecoveryFile.StoredSlot> out = new ArrayList<>();
+        for (RecoveryFile.StoredSlot slot : slots) {
+            String armor = slot.armor();
+            for (RecoveryFile.StoredSlot row : rows) {
+                if (row.idx() == slot.idx()) {
+                    armor = withoutPieces(armor, row.armor());
+                }
+            }
+            out.add(new RecoveryFile.StoredSlot(slot.idx(), armor, slot.firstWorn(), slot.active(), slot.name()));
+        }
+        return out;
+    }
+
+    private static String withoutPieces(String armor, String stored) {
+        if (armor.isBlank() || stored == null || stored.isBlank()) {
+            return armor;
+        }
+        if (armor.equals(stored)) {
+            return "";
+        }
+        try {
+            ItemStack[] pieces = ItemCodec.decode(armor);
+            ItemStack[] there = ItemCodec.decode(stored);
+            for (int i = 0; i < pieces.length; i++) {
+                if (pieces[i] != null && pieces[i].equals(there[i])) {
+                    pieces[i] = null;
+                }
+            }
+            return new ArmorSet(pieces).isEmpty() ? "" : ItemCodec.encode(pieces);
+        } catch (RuntimeException damaged) {
+            return armor;
         }
     }
 
@@ -482,7 +547,7 @@ public final class WardrobeStorage {
                 refused = RecoveryFile.Reason.UNCONFIRMED;
             } else {
                 try {
-                    if (writeIfVersion(entry.owner(), entry.scope(), entry.version(), entry.slots()) < 0) {
+                    if (writeIfVersion(entry.owner(), entry.scope(), entry.version(), entry.slots(), null, new Attempt()) < 0) {
                         refused = RecoveryFile.Reason.CONFLICT;
                     }
                 } catch (SQLException e) {
@@ -493,7 +558,8 @@ public final class WardrobeStorage {
                     refused = RecoveryFile.Reason.REFUSED;
                 }
             }
-            recovery.resolve(entry, refused, System.currentTimeMillis());
+            recovery.resolve(entry, refused == null ? List.of()
+                    : withoutStored(entry.owner(), entry.scope(), entry.slots()), refused, System.currentTimeMillis());
             if (refused == null) {
                 plugin.getLogger().info("Stored the wardrobe changes of " + who + " that the last run could not save.");
             } else {
@@ -518,11 +584,14 @@ public final class WardrobeStorage {
     }
 
     /**
-     * Carry out the remembered moves. One whose wardrobes still have a failed write waits for the next call.
+     * Carry out these remembered moves. One whose wardrobes still have a failed write waits for the next call.
      * The caller must have dropped every live copy of the wardrobes involved. Writer thread.
      */
-    public void runMoves(java.util.function.ObjIntConsumer<RecoveryFile.Move> done) {
-        for (RecoveryFile.Move move : recovery.moves()) {
+    public void runMoves(List<RecoveryFile.Move> moves, java.util.function.ObjIntConsumer<RecoveryFile.Move> done) {
+        for (RecoveryFile.Move move : moves) {
+            if (!recovery.moves().contains(move)) {
+                continue;                        // done by a call queued before this one
+            }
             UnsavedWrites.Key from = new UnsavedWrites.Key(move.fromOwner(), move.fromScope());
             UnsavedWrites.Key to = move.isDelete() ? from : new UnsavedWrites.Key(move.toOwner(), move.toScope());
             if (gaveUp || unsaved.contains(from) || unsaved.contains(to)) {
@@ -624,8 +693,10 @@ public final class WardrobeStorage {
             unsaved.add(key);
             return SaveResult.FAILED;
         }
+        List<RecoveryFile.StoredSlot> rows = stored(slots);
+        Attempt attempt = new Attempt();
         try {
-            long saved = writeIfVersion(owner, scope, expected, stored(slots));
+            long saved = writeIfVersion(owner, scope, expected, rows, maybeWritten.get(key), attempt);
             if (saved < 0) {
                 // SEVERE with the refused contents, so an admin can put the gear back by hand
                 plugin.getLogger().severe("Wardrobe " + owner + "/" + scope + " was changed on another server since"
@@ -633,12 +704,17 @@ public final class WardrobeStorage {
                 return SaveResult.CONFLICT;
             }
             known.put(key, saved);
+            maybeWritten.remove(key);
             return SaveResult.SAVED;
         } catch (Exception e) {
             // SEVERE, not WARNING: until this lands, real gear exists only in memory and the recovery file
             plugin.getLogger().log(Level.SEVERE, "Failed to save wardrobe slots for " + owner + "/" + scope
                     + "; they are kept in " + RecoveryFile.NAME + " and tried again.", e);
             unsaved.add(key);
+            if (attempt.base >= 0) {             // it got as far as writing, so it may have committed
+                known.put(key, attempt.base);
+                maybeWritten.put(key, rows);
+            }
             if (draining && e instanceof SQLException sql && SqlFailures.isOutage(sql)) {
                 gaveUp = true;
             }
@@ -646,18 +722,33 @@ public final class WardrobeStorage {
         }
     }
 
-    // returns the new version, or -1 when the wardrobe is no longer at the expected one
-    private long writeIfVersion(UUID owner, String scope, long expected, List<RecoveryFile.StoredSlot> slots)
-            throws SQLException {
+    private static final class Attempt {
+        private long base = -1;                  // the version the write was made on, once it got that far
+    }
+
+    /**
+     * Returns the new version, or -1 when the wardrobe is no longer at the expected one.
+     *
+     * @param maybeWritten an earlier write on the expected version that failed without a clear answer; when it
+     *                     turns out to have committed, this one continues from there. May be null.
+     */
+    private long writeIfVersion(UUID owner, String scope, long expected, List<RecoveryFile.StoredSlot> slots,
+                                List<RecoveryFile.StoredSlot> maybeWritten, Attempt attempt) throws SQLException {
         return db.inTransaction(tx -> {
             Connection c = tx.connection();
             long current = lockVersion(tx, owner, scope);
-            if (current == expected + 1 && holds(readRows(c, owner, scope), slots)) {
-                return current;                  // this very write committed, but the answer got lost
-            }
-            if (current != expected) {
+            if (current == expected + 1) {
+                List<RecoveryFile.StoredSlot> rows = readRows(c, owner, scope);
+                if (holds(rows, slots)) {
+                    return current;              // this very write committed, but the answer got lost
+                }
+                if (maybeWritten == null || !holds(rows, maybeWritten)) {
+                    return -1L;
+                }
+            } else if (current != expected) {
                 return -1L;
             }
+            attempt.base = current;
             for (RecoveryFile.StoredSlot slot : slots) {
                 write(c, owner, scope, slot);
             }
@@ -754,6 +845,8 @@ public final class WardrobeStorage {
      * @param playersAlwaysSaved the server's own shutdown saves every player's inventory
      */
     public void shutdown(boolean playersAlwaysSaved) {
+        this.playersAlwaysSaved = playersAlwaysSaved;
+        keepEverything = true;
         draining = true;
         if (writer != null) {
             writer.shutdown();
@@ -768,7 +861,7 @@ public final class WardrobeStorage {
                 Thread.currentThread().interrupt();
             }
             if (!writes.isEmpty()) {
-                writeRecovery(true, playersAlwaysSaved);
+                writeRecovery();
                 plugin.getLogger().severe("The database did not take every wardrobe change. The rest is kept in "
                         + RecoveryFile.NAME + " for the next start.");
             }

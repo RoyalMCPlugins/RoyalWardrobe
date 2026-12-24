@@ -52,6 +52,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
             Startup.fail(this, "RoyalWardrobe did not start", e);
             return;
         }
+        this.skyblockSave = SkyblockSave.register(this);
         WardrobeStorage connecting = new WardrobeStorage(this);
         if (!connecting.connect()) {
             getServer().getPluginManager().disablePlugin(this);
@@ -59,7 +60,6 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         }
         this.storage = connecting;
         reloadScopes();
-        this.skyblockSave = SkyblockSave.register(this);
         this.sessions = new WardrobeSessions(this);
         getServer().getPluginManager().registerEvents(sessions, this);
         this.textInput = new com.mystipixel.royalwardrobe.gui.TextInput(this, messages);
@@ -98,7 +98,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
             textInput.shutdown();
         }
         // the click listener is unregistered after this, so a menu left open would let its pieces be taken
-        if (sessions != null) {
+        if (menu != null) {
             sessions.invalidateAll();
             sessions.flushFailedWrites();
         }

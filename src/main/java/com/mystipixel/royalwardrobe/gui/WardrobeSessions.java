@@ -233,7 +233,7 @@ public final class WardrobeSessions implements Listener {
                 dropScope(move.toOwner(), move.toScope());
             }
         }
-        plugin.storage().submit(() -> plugin.storage().runMoves((move, sets) -> {
+        plugin.storage().submit(() -> plugin.storage().runMoves(moves, (move, sets) -> {
             if (sets > 0 && move.toOwner() != null && plugin.isEnabled()) {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     Player player = plugin.getServer().getPlayer(move.toOwner());
@@ -289,7 +289,7 @@ public final class WardrobeSessions implements Listener {
 
     private void retry(FailedWrites.Key key) {
         FailedWrites.Retry retry = failedWrites.retry(key);
-        plugin.storage().save(key.owner(), key.scope(), retry.writes(), true, result -> {
+        plugin.storage().save(key.owner(), key.scope(), retry.writes(), WardrobeStorage.Change.RETRY, result -> {
             if (!plugin.isEnabled()) {
                 return;
             }
@@ -312,6 +312,9 @@ public final class WardrobeSessions implements Listener {
                     failedWrites.retryFailed(retry);
                 }
                 if (failedWrites.isPending(key)) {
+                    if (plugin.storage().needsPlayerSave(key.owner(), key.scope())) {
+                        plugin.menu().savePlayerSoon(key.owner());   // the last one failed or left the cursor out
+                    }
                     scheduleRetry(key);
                     return;
                 }
@@ -361,13 +364,14 @@ public final class WardrobeSessions implements Listener {
         for (FailedWrites.Key key : failedWrites.keys()) {
             owners.add(key.owner());
             FailedWrites.Retry retry = failedWrites.retry(key);
-            plugin.storage().save(key.owner(), key.scope(), retry.writes(), true, result -> {
+            plugin.storage().save(key.owner(), key.scope(), retry.writes(), WardrobeStorage.Change.RETRY, result -> {
                 if (result != WardrobeStorage.SaveResult.FAILED) {
                     plugin.storage().settled(key.owner(), key.scope());
                 }
             });
         }
         for (Player player : plugin.getServer().getOnlinePlayers()) {
+            plugin.menu().saveLeavingPlayer(player);
             owners.add(player.getUniqueId());
         }
         // behind every flush: storage keeps back any owner with a write that still failed
@@ -388,6 +392,7 @@ public final class WardrobeSessions implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
+        plugin.menu().saveLeavingPlayer(event.getPlayer());
         live.remove(id);
         PendingLoad pending = loading.remove(id);
         if (pending != null) {

@@ -81,28 +81,26 @@ final class UnsavedWrites {
                 && now - entry.inFlight.peek() > TimeUnit.MILLISECONDS.toNanos(millis);
     }
 
-    /** What the player's wardrobes hold right now, to pass to {@link #playerSaved} once their save is written. */
-    synchronized Map<Key, Long> mark(UUID owner) {
-        Map<Key, Long> marks = new HashMap<>();
-        entries.forEach((key, entry) -> {
-            if (key.owner().equals(owner)) {
-                marks.put(key, entry.changes);
-            }
-        });
-        return marks;
+    /** The wardrobe's state right now, to pass to {@link #playerSaved} once the player's save is written. */
+    synchronized long mark(Key key) {
+        Entry entry = entries.get(key);
+        return entry == null ? -1 : entry.changes;
     }
 
-    /** The player's own save, taken at {@code marks}, is written. Returns whether a failed wardrobe is affected. */
-    synchronized boolean playerSaved(Map<Key, Long> marks) {
-        boolean affected = false;
-        for (Map.Entry<Key, Long> mark : marks.entrySet()) {
-            Entry entry = entries.get(mark.getKey());
-            if (entry != null) {
-                entry.savedChanges = Math.max(entry.savedChanges, mark.getValue());
-                affected |= entry.failed;
-            }
+    /** The player's own save, taken at {@code mark}, is written. Returns whether that is news. */
+    synchronized boolean playerSaved(Key key, long mark) {
+        Entry entry = entries.get(key);
+        if (entry == null || mark <= entry.savedChanges) {
+            return false;
         }
-        return affected;
+        entry.savedChanges = mark;
+        return true;
+    }
+
+    /** Whether there are unsaved changes the player's own save is not known to hold. */
+    synchronized boolean needsPlayerSave(Key key) {
+        Entry entry = entries.get(key);
+        return entry != null && entry.savedChanges != entry.changes;
     }
 
     synchronized boolean isEmpty() {

@@ -875,7 +875,8 @@ public final class WardrobeMenu {
         for (int index : indexes) {
             writes.add(WardrobeStorage.SlotWrite.of(data, index));
         }
-        plugin.storage().save(owner, scope, writes, false, result -> {
+        plugin.storage().save(owner, scope, writes, savePlayer ? WardrobeStorage.Change.GEAR : WardrobeStorage.Change.NAME,
+                result -> {
             if (!plugin.isEnabled()) {
                 return;                          // drained on disable: nobody left to tell
             }
@@ -936,16 +937,31 @@ public final class WardrobeMenu {
             return;
         }
         pendingPlayerSaves.remove(owner);
-        boolean complete = cursorEmpty(online);
-        Runnable written = plugin.storage().playerSave(owner);
+        savePlayer(online);
+    }
+
+    // stores the player's side of their wardrobe changes and notes when it is known to be written
+    private void savePlayer(Player player) {
+        UUID owner = player.getUniqueId();
+        String scope = plugin.scopes().scopeFor(player);
+        Runnable written = scope == null || !cursorEmpty(player) ? () -> { }
+                : plugin.storage().playerSave(owner, scope);
         if (plugin.skyblockSave().isActive()) {
-            online.saveData();                   // without RoyalSkyblock, saveNowAsync writes this same file
+            player.saveData();                   // without RoyalSkyblock, saveNowAsync writes this same file
         }
         plugin.skyblockSave().saveNowAsync(owner).thenAccept(saved -> {
-            if (saved && complete) {
+            if (saved) {
                 written.run();
             }
         });
+    }
+
+    /** Save a player who is leaving, or whose server is stopping, if wardrobe changes of theirs are still on the way. */
+    void saveLeavingPlayer(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        if (scope != null && plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
+            savePlayer(player);
+        }
     }
 
     static boolean cursorEmpty(Player player) {

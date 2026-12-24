@@ -83,7 +83,7 @@ class WardrobeRecoveryTest {
         storage.load(owner, SCOPE, 3);
         breakTable();
         save("kept");
-        storage.playerSave(owner).run();
+        storage.playerSave(owner, SCOPE).run();
         stop(false);
 
         repairTable();
@@ -123,12 +123,76 @@ class WardrobeRecoveryTest {
         RecoveryFile file = new RecoveryFile(DataFile.of(dir.toFile(), RecoveryFile.NAME));
         file.load();
         file.hold(owner, SCOPE, List.of(new RecoveryFile.StoredSlot(0, "ARMOR", 0, false, null),
-                new RecoveryFile.StoredSlot(1, "", 0, false, "no gear")), RecoveryFile.Reason.CONFLICT, 5);
+                new RecoveryFile.StoredSlot(1, "", 0, false, "no gear")), RecoveryFile.Reason.CONFLICT, 3, 5);
         file = new RecoveryFile(DataFile.of(dir.toFile(), RecoveryFile.NAME));
         file.load();
         assertEquals(1, file.held().size());
         assertEquals("ARMOR", file.takeHeld(file.held().getFirst().id()).armor());
         assertFalse(Files.exists(recoveryFile()));
+    }
+
+    @Test
+    void aLaterRefusedClickReplacesTheHeldGearOfTheEarlierOne() throws Exception {
+        RecoveryFile file = new RecoveryFile(DataFile.of(dir.toFile(), RecoveryFile.NAME));
+        file.load();
+        file.hold(owner, SCOPE, gear("HELMET"), RecoveryFile.Reason.CONFLICT, 3, 5);
+        file.hold(owner, SCOPE, gear("HELMET AND CHEST"), RecoveryFile.Reason.CONFLICT, 3, 6);
+        file.hold(owner, SCOPE, gear("ANOTHER DAY"), RecoveryFile.Reason.CONFLICT, 8, 7);
+        assertEquals(List.of("HELMET AND CHEST", "ANOTHER DAY"),
+                file.held().stream().map(RecoveryFile.Held::armor).toList());
+        file.hold(owner, SCOPE, gear(""), RecoveryFile.Reason.CONFLICT, 8, 8);
+        assertEquals(1, file.held().size());
+    }
+
+    @Test
+    void gearTheWardrobeStillHasIsNotHeld() throws Exception {
+        start();
+        row(SCOPE, 0, "SAME", 0);
+        row(SCOPE, 1, "OTHER", 0);
+        stop(true);
+        RecoveryFile file = new RecoveryFile(DataFile.of(dir.toFile(), RecoveryFile.NAME));
+        file.load();
+        file.replaceUnsaved(List.of(new RecoveryFile.Unsaved(owner, SCOPE, 0, false, List.of(
+                gear("SAME").getFirst(), new RecoveryFile.StoredSlot(1, "GONE", 0, false, null)))));
+        start();
+        assertEquals(List.of("GONE"), storage.recovery().held().stream().map(RecoveryFile.Held::armor).toList());
+    }
+
+    @Test
+    void aSaveContinuesFromAnEarlierOneWhoseAnswerWasLost() throws Exception {
+        start();
+        storage.load(owner, SCOPE, 3);
+        // fails at the row write, so storage can't tell whether it got in
+        sql("CREATE TRIGGER refuse BEFORE INSERT ON wardrobe_sets BEGIN SELECT RAISE(ABORT, 'no'); END");
+        assertEquals(SaveResult.FAILED, storage.saveAll(owner, SCOPE, slot("first")));
+        sql("DROP TRIGGER refuse");
+        // it did get in
+        sql("INSERT INTO wardrobe_sets (owner, scope, idx, armor, set_name) VALUES ('" + owner + "', '" + SCOPE
+                + "', 0, '', 'first')");
+        sql("INSERT OR REPLACE INTO wardrobe_versions VALUES ('" + owner + "', '" + SCOPE + "', 1)");
+        assertEquals(SaveResult.SAVED, storage.saveAll(owner, SCOPE, slot("second")));
+        assertEquals("second", storage.load(owner, SCOPE, 3).name(0));
+    }
+
+    @Test
+    void aPlayerSaveConfirmedAfterTheStopKeepsTheOtherWardrobes() throws Exception {
+        start();
+        UUID other = UUID.randomUUID();
+        storage.load(owner, SCOPE, 3);
+        storage.load(other, SCOPE, 3);
+        breakTable();
+        save("kept");
+        CompletableFuture<SaveResult> done = new CompletableFuture<>();
+        storage.save(other, SCOPE, slot("also kept"), WardrobeStorage.Change.GEAR, done::complete);
+        done.get(10, TimeUnit.SECONDS);
+        Runnable confirmed = storage.playerSave(owner, SCOPE);
+        stop(false);
+        confirmed.run();
+
+        repairTable();
+        start();
+        assertEquals("kept", storage.load(owner, SCOPE, 3).name(0));
+        assertNull(storage.load(other, SCOPE, 3).name(0));
     }
 
     @Test
@@ -209,15 +273,19 @@ class WardrobeRecoveryTest {
 
     private SaveResult save(String name) throws Exception {
         CompletableFuture<SaveResult> result = new CompletableFuture<>();
-        storage.save(owner, SCOPE, slot(name), false, result::complete);
+        storage.save(owner, SCOPE, slot(name), WardrobeStorage.Change.GEAR, result::complete);
         return result.get(10, TimeUnit.SECONDS);
     }
 
     private List<Integer> move(Move move) {
         List<Integer> moved = new ArrayList<>();
         storage.addMove(move);
-        storage.runMoves((done, sets) -> moved.add(sets));
+        storage.runMoves(storage.moves(), (done, sets) -> moved.add(sets));
         return moved;
+    }
+
+    private static List<RecoveryFile.StoredSlot> gear(String armor) {
+        return List.of(new RecoveryFile.StoredSlot(0, armor, 0, false, null));
     }
 
     private static List<WardrobeStorage.SlotWrite> slot(String name) {

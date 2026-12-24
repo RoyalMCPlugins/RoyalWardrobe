@@ -37,8 +37,8 @@ public final class RecoveryFile {
     record Unsaved(UUID owner, String scope, long version, boolean playerSaved, List<StoredSlot> slots) {
     }
 
-    /** Gear from one slot, waiting for an admin. */
-    public record Held(int id, UUID owner, String scope, int idx, String armor, Reason reason, long time) {
+    /** Gear from one slot, waiting for an admin. {@code version} is the wardrobe's when the change was made. */
+    public record Held(int id, UUID owner, String scope, int idx, String armor, Reason reason, long version, long time) {
     }
 
     /** Move every set of one wardrobe to another, or delete them when {@code toOwner} is null. */
@@ -77,7 +77,7 @@ public final class RecoveryFile {
             for (Map<?, ?> map : yaml.getMapList("held")) {
                 held.add(new Held(number(map, "id").intValue(), uuid(map, "owner"), text(map, "scope"),
                         number(map, "slot").intValue() - 1, text(map, "armor"), Reason.valueOf(text(map, "reason")),
-                        number(map, "time").longValue()));
+                        number(map, "version").longValue(), number(map, "time").longValue()));
             }
             for (Map<?, ?> map : yaml.getMapList("moves")) {
                 boolean delete = map.get("to-owner") == null;
@@ -127,29 +127,38 @@ public final class RecoveryFile {
         return List.copyOf(held);
     }
 
-    /** An entry from the last run is dealt with: off the list, and its gear held if it was not stored. One write. */
-    synchronized void resolve(Unsaved entry, Reason notStored, long time) throws IOException {
+    /**
+     * An entry from the last run is dealt with: off the list, and {@code gear} held if it was not stored
+     * ({@code notStored} is null when it was). One write to disk.
+     */
+    synchronized void resolve(Unsaved entry, List<StoredSlot> gear, Reason notStored, long time) throws IOException {
         List<Unsaved> rest = new ArrayList<>(unsaved);
         rest.remove(entry);
         unsaved = List.copyOf(rest);
         if (notStored != null) {
-            addHeld(entry.owner(), entry.scope(), entry.slots(), notStored, time);
+            addHeld(entry.owner(), entry.scope(), gear, notStored, entry.version(), time);
         }
         save();
     }
 
-    synchronized void hold(UUID owner, String scope, List<StoredSlot> slots, Reason reason, long time) throws IOException {
-        if (addHeld(owner, scope, slots, reason, time)) {
+    /** Hold the gear in these slots, blank ones included: they replace what an earlier refused change left there. */
+    synchronized void hold(UUID owner, String scope, List<StoredSlot> slots, Reason reason, long version, long time)
+            throws IOException {
+        if (addHeld(owner, scope, slots, reason, version, time)) {
             save();
         }
     }
 
-    private boolean addHeld(UUID owner, String scope, List<StoredSlot> slots, Reason reason, long time) {
+    private boolean addHeld(UUID owner, String scope, List<StoredSlot> slots, Reason reason, long version, long time) {
         int next = held.stream().mapToInt(Held::id).max().orElse(0) + 1;
         boolean added = false;
         for (StoredSlot slot : slots) {
+            // clicks made before the first refusal came back: each holds the slot's whole contents
+            added |= reason == Reason.CONFLICT && version >= 0 && held.removeIf(old -> old.reason() == reason
+                    && old.version() == version && old.idx() == slot.idx() && old.owner().equals(owner)
+                    && old.scope().equals(scope));
             if (!slot.armor().isBlank()) {
-                held.add(new Held(next++, owner, scope, slot.idx(), slot.armor(), reason, time));
+                held.add(new Held(next++, owner, scope, slot.idx(), slot.armor(), reason, version, time));
                 added = true;
             }
         }
@@ -248,6 +257,7 @@ public final class RecoveryFile {
         map.put("scope", entry.scope());
         map.put("slot", entry.idx() + 1);
         map.put("reason", entry.reason().name());
+        map.put("version", entry.version());
         map.put("time", entry.time());
         map.put("armor", entry.armor());
         return map;

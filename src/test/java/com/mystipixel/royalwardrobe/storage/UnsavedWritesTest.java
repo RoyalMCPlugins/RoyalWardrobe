@@ -34,13 +34,14 @@ class UnsavedWritesTest {
     void onlyAPlayerSaveTakenAfterTheLastChangeCounts() {
         writes.queued(KEY, slot(0, "first"), false, 0);
         writes.failed(KEY);
-        Map<UnsavedWrites.Key, Long> mark = writes.mark(KEY.owner());
+        long mark = writes.mark(KEY);
         writes.queued(KEY, slot(1, "second"), false, 0);
         writes.failed(KEY);
 
-        assertTrue(writes.playerSaved(mark));
+        assertTrue(writes.playerSaved(KEY, mark));
         assertFalse(pending(false).getFirst().playerSaved());
-        writes.playerSaved(writes.mark(KEY.owner()));
+        assertTrue(writes.needsPlayerSave(KEY));
+        writes.playerSaved(KEY, writes.mark(KEY));
         assertTrue(pending(false).getFirst().playerSaved());
     }
 
@@ -49,7 +50,7 @@ class UnsavedWritesTest {
         var change = slot(0, "set");
         writes.queued(KEY, change, false, 0);
         writes.failed(KEY);
-        writes.playerSaved(writes.mark(KEY.owner()));
+        writes.playerSaved(KEY, writes.mark(KEY));
         writes.queued(KEY, change, true, 0);
         writes.failed(KEY);
         assertTrue(pending(false).getFirst().playerSaved());
