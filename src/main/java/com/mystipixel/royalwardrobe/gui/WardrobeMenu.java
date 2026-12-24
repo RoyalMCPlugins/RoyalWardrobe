@@ -135,7 +135,11 @@ public final class WardrobeMenu {
         if (scope == null) {
             // between profiles: falling back to the shared wardrobe would carry gear across profiles
             playSound(player, "fail");
-            message(player, "no-profile");
+            if (plugin.scopes().waitingForExpansion()) {
+                message(player, "wardrobe-unavailable");
+            } else {
+                message(player, "no-profile");
+            }
             return;
         }
         if (plugin.sessions().hasUnsavedWrites(player.getUniqueId(), scope)) {
@@ -792,8 +796,12 @@ public final class WardrobeMenu {
         });
     }
 
-    // equip, store and unequip all end with the worn armor coming off, which Curse of Binding forbids
+    // equip and unequip take the worn armor off, which Curse of Binding forbids; store is refused too,
+    // since a bound set stored that way could then never be unequipped. Creative ignores the curse, as in vanilla.
     private boolean refuseBound(Player player) {
+        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE) {
+            return false;
+        }
         for (ItemStack piece : wornSet(player).pieces()) {
             if (piece != null && !piece.getType().isAir()
                     && piece.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.BINDING_CURSE) > 0) {

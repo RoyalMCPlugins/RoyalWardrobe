@@ -23,13 +23,15 @@ public final class ScopeResolver {
     private final ScopeLatch latch;
     private boolean seenExpansion;
     private boolean warnedMissing;
+    private final java.util.logging.Logger logger;
 
     /** {@code latch} keeps per-profile mode across restarts; null keeps it in memory only. */
-    public ScopeResolver(String placeholder, ScopeResolver previous, ScopeLatch latch) {
+    public ScopeResolver(String placeholder, ScopeResolver previous, ScopeLatch latch, java.util.logging.Logger logger) {
         this.placeholder = placeholder == null ? "" : placeholder.trim();
         this.expansion = expansionOf(this.placeholder);
         this.placeholderApi = Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI");
         this.latch = latch;
+        this.logger = logger;
         // a reload with the same placeholder keeps the latch; so does a restart, through the file
         this.seenExpansion = (previous != null && previous.seenExpansion && previous.placeholder.equals(this.placeholder))
                 || (expansion != null && latch != null && latch.seen(this.placeholder));
@@ -44,7 +46,7 @@ public final class ScopeResolver {
             // per-profile, but the expansion went away or never loaded this boot: refuse rather than share
             if (!warnedMissing) {
                 warnedMissing = true;
-                Bukkit.getLogger().warning("[RoyalWardrobe] Wardrobes are per profile (" + placeholder + "), but that"
+                logger.warning("Wardrobes are per profile (" + placeholder + "), but that"
                         + " placeholder isn't available, so wardrobes stay closed until it is. Blank"
                         + " wardrobe.scope-placeholder in config.yml to use one wardrobe per player instead.");
             }
@@ -73,6 +75,11 @@ public final class ScopeResolver {
             latch.remember(placeholder);
         }
         return seenExpansion;
+    }
+
+    /** Per-profile, but the placeholder's expansion isn't registered: wardrobes stay closed until it is. */
+    public boolean waitingForExpansion() {
+        return perProfile() && !registered();
     }
 
     static boolean perProfile(boolean registeredNow, boolean seenBefore) {

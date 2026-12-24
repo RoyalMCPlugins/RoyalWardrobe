@@ -102,7 +102,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
                     getDataFolder().toPath().resolve("per-profile-scope.txt"), getLogger());
         }
         this.scopes = new ScopeResolver(getConfig().getString("wardrobe.scope-placeholder", "%royalskyblock_profile_id%"),
-                scopes, scopeLatch);   // keep per-profile mode latched across reloads and restarts
+                scopes, scopeLatch, getLogger());   // keep per-profile mode latched across reloads and restarts
     }
 
     public ScopeResolver scopes() {
