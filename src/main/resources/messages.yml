@@ -15,7 +15,16 @@ slot-locked: "&cThat wardrobe slot is locked. Unlock more with a rank or perk."
 inventory-full: "&cMake room in your inventory first."
 # Per-profile wardrobes only: the player has no active profile right now.
 no-profile: "&cJoin or create a profile before using your wardrobe."
+# Wardrobes are per profile on this server, but the profile plugin's placeholder isn't available right now.
+wardrobe-unavailable: "&cThe wardrobe is unavailable right now. Tell an admin if this lasts."
 slot-corrupt: "&cThat wardrobe slot is damaged and can't be used — tell an admin."
+# Worn armor with Curse of Binding can't be taken off, so the wardrobe won't swap it.
+bound-armor: "&cYou're wearing armor with Curse of Binding, so it can't be swapped."
+
+# The 'swapping' rules in config.yml. {seconds}: how long until it is allowed again.
+swap-cooldown: "&cYou can swap again in {seconds}s."
+swap-in-combat: "&cYou can't swap armor in combat. Wait {seconds}s."
+swap-blocked-world: "&cYou can't swap armor in this world."
 
 renamed: "&aSetup renamed."
 nothing-to-rename: "&cStore a setup there first, then name it."
@@ -31,8 +40,13 @@ save-failed: "&cYour wardrobe could not be saved — tell an admin before changi
 save-pending: "&cYour last wardrobe change isn't saved yet. The wardrobe stays locked until it is."
 save-recovered: "&aYour wardrobe has been saved and can be used again."
 
+# RoyalSkyblock only: sets saved on a co-op profile the player left (or claimed) are now in this wardrobe.
+sets-moved: "&aSaved sets moved into this profile's wardrobe: &f{sets}&a."
+
 # Shown when the wardrobe can't be read (database down, for instance).
 load-failed: "&cYour wardrobe couldn't be loaded right now. Try again shortly."
+# The player switched profile while their wardrobe was still loading, so nothing was changed.
+profile-changed: "&cYour profile changed while your wardrobe was loading, so nothing was changed. Try again."
 # Servers sharing one database: the server the player came from hasn't finished saving their wardrobe.
 load-busy: "&eYour wardrobe is still being saved on another server. Try again in a moment."
 # Servers sharing one database: another server changed this wardrobe, so the change here wasn't saved over it.
@@ -56,6 +70,33 @@ command:
   reload-failed: "&c{files} could not be read, so nothing was reloaded and the current settings stay. See the console."
   players-only: "&cOnly players can open the wardrobe."
   usage-equip: "&cUsage: /{label} equip <number> &7— see /{label} list"
+
+# Commands for royalwardrobe.admin, sent without the prefix.
+admin:
+  usage-view: "&cUsage: /{label} view <player> [profile]"
+  usage-failed: "&cUsage: /{label} failed [give|discard <id>]"
+  usage-clear-damaged: "&cUsage: /{label} clear-damaged <player> <slot> [profile]"
+  unknown-player: "&c{player} has not played on this server. A UUID works too."
+  no-wardrobe: "&e{player} has nothing in their wardrobe."
+  # {profiles}: their ids
+  which-profile: "&e{player} has several wardrobes. Add a profile: &f{profiles}"
+  read-failed: "&cThat didn't work. See the console."
+  wardrobe-busy: "&c{player}'s wardrobe is in use on another server or still being saved. Try again later."
+  damaged-cleared: "&aSlot {slot} of {player} is empty again. Its data is kept in &f{file}&a."
+  not-damaged: "&eSlot {slot} of {player} isn't damaged, so nothing was changed."
+  # /{label} failed: gear from changes that could not be saved and may or may not still be with the player.
+  failed-none: "&aNo gear is waiting for an admin."
+  failed-retrying: "&eWardrobes still being saved after a failed attempt: &f{count}"
+  failed-header: "&6&lGear that could not be put back &7— check whether the player still has it, then /{label} failed give|discard <id>"
+  failed-line: "&e{id}. &f{player} &7slot {slot}: &f{pieces} &7({reason}, profile {profile})"
+  failed-unknown: "&cNothing is waiting under number {id}."
+  failed-given: "&aYou now have the gear of entry {id}, which was {player}'s."
+  failed-discarded: "&aEntry {id} was discarded. The console has its data."
+  no-room: "&cMake room in your inventory first."
+  reason:
+    conflict: "the wardrobe changed elsewhere"
+    unconfirmed: "the player's inventory may be older"
+    refused: "the database refused it"
 
 # /wardrobe list, sent without the prefix. One line per set:
 #   {number} the slot number, {name} the set's name, {state} one of the states below.

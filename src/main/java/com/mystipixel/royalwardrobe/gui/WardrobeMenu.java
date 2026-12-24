@@ -4,21 +4,24 @@ import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
 import com.mystipixel.royalwardrobe.gui.menu.ItemSpec;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
-import com.mystipixel.royalwardrobe.util.BundledYaml;
 import com.mystipixel.royalwardrobe.util.Text;
 import com.mystipixel.royalwardrobe.wardrobe.ArmorSet;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeActions;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeData;
+import com.mystipixel.royalwardrobe.api.WardrobeEquipEvent;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.Equippable;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.permissions.PermissionAttachmentInfo;
 
-import java.io.File;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -46,6 +49,7 @@ public final class WardrobeMenu {
 
     private final RoyalWardrobePlugin plugin;
     private final TextInput textInput;
+    private final SwapRules swapRules;
     private FileConfiguration gui;
     private int columns;
     private int pages;
@@ -58,18 +62,16 @@ public final class WardrobeMenu {
     private final Map<String, ItemSpec> specs = new HashMap<>();
     private final Map<String, ItemStack> fixedItems = new HashMap<>();
 
-    public WardrobeMenu(RoyalWardrobePlugin plugin, TextInput textInput) {
+    public WardrobeMenu(RoyalWardrobePlugin plugin, TextInput textInput, SwapRules swapRules) {
         this.plugin = plugin;
+        this.swapRules = swapRules;
         this.textInput = textInput;
         reload();
     }
 
     public void reload() {
-        File file = new File(plugin.getDataFolder(), "gui/wardrobe.yml");
-        if (!file.exists()) {
-            plugin.saveResource("gui/wardrobe.yml", false);
-        }
-        this.gui = BundledYaml.load(plugin, "gui/wardrobe.yml");
+        this.gui = plugin.gui();
+        swapRules.configure(plugin.getConfig().getConfigurationSection("swapping"));
         this.columns = Math.max(1, Math.min(9, gui.getInt("columns-per-page", 9)));
         this.pages = Math.max(1, gui.getInt("pages", 2));
         int base = NAV_ROW * 9;
@@ -135,22 +137,39 @@ public final class WardrobeMenu {
         if (scope == null) {
             // between profiles: falling back to the shared wardrobe would carry gear across profiles
             playSound(player, "fail");
-            message(player, "no-profile");
+            if (plugin.scopes().waitingForExpansion()) {
+                message(player, "wardrobe-unavailable");
+            } else {
+                message(player, "no-profile");
+            }
             return;
         }
-        if (plugin.sessions().hasUnsavedWrites(player.getUniqueId(), scope)) {
+        if (player.isDead()) {
+            return;                              // gear put on a dead body is lost on respawn
+        }
+        if (plugin.sessions().hasUnsavedWrites(player.getUniqueId(), scope)
+                || isSavingSlowly(player.getUniqueId(), scope)) {
             playSound(player, "fail");
             message(player, "save-pending");
             return;
         }
         plugin.sessions().with(player, scope, capacity(), action, failure -> {
+            if (failure == WardrobeSessions.LoadFailure.DEAD) {
+                return;
+            }
             playSound(player, "fail");
-            if (failure == WardrobeSessions.LoadFailure.BUSY) {
-                message(player, "load-busy");
-            } else {
-                message(player, "load-failed");
+            switch (failure) {
+                case BUSY -> message(player, "load-busy");
+                case SAVE_PENDING -> message(player, "save-pending");
+                case PROFILE_CHANGED -> message(player, "profile-changed");
+                default -> message(player, "load-failed");
             }
         });
+    }
+
+    // a database that stopped answering: every further move would only be more gear waiting on it
+    private boolean isSavingSlowly(UUID owner, String scope) {
+        return plugin.storage().isSavingSlowly(owner, scope);
     }
 
     private void openPage(Player player, WardrobeHolder holder, int page) {
@@ -166,6 +185,11 @@ public final class WardrobeMenu {
         return gui.getString("title")
                 .replace("%page%", Integer.toString(page + 1))
                 .replace("%pages%", Integer.toString(totalPages));
+    }
+
+    /** Whether {@code slot} is one of the grid's gear or dye slots, which buttons must not cover. */
+    static boolean inGrid(int slot, int columns) {
+        return slot >= 0 && slot / 9 <= DYE_ROW && slot % 9 < columns;
     }
 
     private record Button(int index, String spec, List<String> lore, List<Map<?, ?>> effects) {
@@ -187,9 +211,16 @@ public final class WardrobeMenu {
                         + " or slot, skipping.");
                 continue;
             }
-            if (index < NAV_ROW * 9) {
-                plugin.getLogger().warning("Button " + i + " sits at slot " + index + ", inside the wardrobe"
-                        + " grid: it will cover a gear slot. Move it to the bottom row if that wasn't intended.");
+            if (index >= SIZE) {
+                plugin.getLogger().warning("Button " + i + " in the wardrobe menu is at slot " + index
+                        + ", outside the menu, skipping.");
+                continue;
+            }
+            if (inGrid(index, columns)) {
+                // drawn over a gear slot it would hide a stored piece, so it is left out
+                plugin.getLogger().warning("Button " + i + " sits at slot " + index + ", on a gear slot of the"
+                        + " wardrobe grid, skipping. Put it on the bottom row or in a column past columns-per-page.");
+                continue;
             }
             List<String> lore = new ArrayList<>();
             Object rawLore = entry.get("lore");
@@ -351,7 +382,7 @@ public final class WardrobeMenu {
                             : item("empty-slot.item", null, Map.of()));
                 }
             }
-            inv.setItem(c + DYE_ROW * 9, locked
+            inv.setItem(c + DYE_ROW * 9, locked && !active
                     ? item("dye.locked.item", "dye.locked.lore",
                             Map.of("number", Integer.toString(setIndex + 1)))
                     : dyeFor(set, active, setIndex, data));
@@ -372,6 +403,58 @@ public final class WardrobeMenu {
         player.updateInventory();
     }
 
+    /** Show an admin a copy of someone's wardrobe. {@code wearer} is the owner when they are playing on it, else null. */
+    public void openView(Player viewer, String ownerName, WardrobeData data, Player wearer) {
+        openViewPage(viewer, new WardrobeViewHolder(ownerName, data,
+                wearer == null ? ArmorSet.empty() : wornSet(wearer).snapshot()), 0);
+    }
+
+    private void openViewPage(Player viewer, WardrobeViewHolder view, int page) {
+        WardrobeData data = view.data();
+        Inventory inv = plugin.getServer().createInventory(view, SIZE, Text.of(gui.getString("view.title")
+                .replace("%player%", view.ownerName()).replace("%page%", Integer.toString(page + 1))
+                .replace("%pages%", Integer.toString(pagesFor(data)))));
+        view.show(page, inv);
+        ItemStack navFiller = item("nav.filler", null, Map.of());
+        for (int i = 0; i < SIZE; i++) {
+            inv.setItem(i, navFiller.clone());
+        }
+        for (int c = 0; c < columns && page * columns + c < data.capacity(); c++) {
+            int setIndex = page * columns + c;
+            boolean active = data.activeIndex() == setIndex;
+            ArmorSet set = active ? view.worn() : data.set(setIndex);
+            for (int row = 0; row < ArmorSet.SIZE; row++) {
+                ItemStack piece = set.piece(row);
+                inv.setItem(c + row * 9, data.isCorrupt(setIndex) ? item("corrupt-slot.item", null, Map.of())
+                        : piece != null && !piece.getType().isAir() ? piece.clone()
+                        : item("empty-slot.item", null, Map.of()));
+            }
+            Map<String, String> ph = setPlaceholders(set, setIndex, data);
+            inv.setItem(c + DYE_ROW * 9, data.isCorrupt(setIndex) ? item("view.corrupt.item", "view.corrupt.lore", ph)
+                    : active ? item("view.worn.item", "view.worn.lore", ph)
+                    : set.isEmpty() ? item("view.empty.item", null, ph)
+                    : item("view.set.item", "view.set.lore", ph));
+        }
+        if (page > 0) {
+            inv.setItem(previousSlot, item("nav.previous.item", "nav.previous.lore", Map.of()));
+        }
+        if (page < pagesFor(data) - 1) {
+            inv.setItem(nextSlot, item("nav.next.item", "nav.next.lore", Map.of()));
+        }
+        inv.setItem(closeSlot, item("nav.close.item", "nav.close.lore", Map.of()));
+        viewer.openInventory(inv);
+    }
+
+    void handleViewClick(Player viewer, WardrobeViewHolder view, int slot) {
+        if (slot == closeSlot) {
+            viewer.closeInventory();
+        } else if (slot == previousSlot && view.page() > 0) {
+            openViewPage(viewer, view, view.page() - 1);
+        } else if (slot == nextSlot && view.page() < pagesFor(view.data()) - 1) {
+            openViewPage(viewer, view, view.page() + 1);
+        }
+    }
+
     /** The default or player-given name for a set, used in dyes, lists and messages alike. */
     public String setName(WardrobeData data, int setIndex) {
         String custom = data.name(setIndex);
@@ -381,12 +464,17 @@ public final class WardrobeMenu {
                 : gui.getString("default-name").replace("%number%", Integer.toString(setIndex + 1));
     }
 
-    private ItemStack dyeFor(ArmorSet set, boolean active, int setIndex, WardrobeData data) {
+    private Map<String, String> setPlaceholders(ArmorSet set, int setIndex, WardrobeData data) {
         Map<String, String> ph = new HashMap<>();
         ph.put("number", Integer.toString(setIndex + 1));
         ph.put("set_name", setName(data, setIndex));
         ph.put("pieces", pieces(set));
         ph.put("first_worn", date(data.firstWorn(setIndex)));
+        return ph;
+    }
+
+    private ItemStack dyeFor(ArmorSet set, boolean active, int setIndex, WardrobeData data) {
+        Map<String, String> ph = setPlaceholders(set, setIndex, data);
         if (active) {
             return item("dye.unequip.item", "dye.unequip.lore", ph);
         }
@@ -401,7 +489,16 @@ public final class WardrobeMenu {
         int col = slot % 9;
         WardrobeData data = holder.data();
 
+        // buttons and navigation first: they may sit in a column past the grid, not only on the bottom row
+        if (handleButtonOrNav(player, holder, slot)) {
+            return;
+        }
         if (row <= DYE_ROW && (col >= columns || holder.page() * columns + col >= data.capacity())) {
+            return;
+        }
+        if (row <= DYE_ROW && isSavingSlowly(holder.owner(), holder.scope())) {
+            playSound(player, "fail");
+            message(player, "save-pending");
             return;
         }
         if (row <= DYE_ROW && data.isCorrupt(holder.page() * columns + col)) {
@@ -425,7 +522,9 @@ public final class WardrobeMenu {
                 return;
             }
             int setIndex = holder.page() * columns + col;
-            if (holder.isLocked(setIndex)) {
+            // a set worn from a slot that has since been locked (a lapsed rank) can still be taken off
+            boolean unequipLocked = !rightClick && data.activeIndex() == setIndex;
+            if (holder.isLocked(setIndex) && !unequipLocked) {
                 playSound(player, "fail");
                 message(player, "slot-locked");
                 return;
@@ -435,31 +534,38 @@ public final class WardrobeMenu {
             } else {
                 handleDye(player, holder, setIndex);
             }
-            return;
         }
+    }
+
+    private boolean handleButtonOrNav(Player player, WardrobeHolder holder, int slot) {
         // admin buttons first, so one can sit on the nav row without being swallowed by paging
         for (Button button : buttons) {
             if (button.index() == slot) {
                 runEffects(player, button.effects());
-                return;
+                return true;
             }
         }
-        if (row == NAV_ROW) {
-            if (slot == previousSlot && holder.page() > 0) {
-                // a configured left-click replaces the built-in behaviour
-                if (!runEffects(player, clickEffects("nav.previous"))) {
-                    openPage(player, holder, holder.page() - 1);
-                }
-            } else if (slot == nextSlot && holder.page() < pagesFor(data) - 1) {
-                if (!runEffects(player, clickEffects("nav.next"))) {
-                    openPage(player, holder, holder.page() + 1);
-                }
-            } else if (slot == closeSlot) {
-                if (!runEffects(player, clickEffects("nav.close"))) {
-                    player.closeInventory();
-                }
+        WardrobeData data = holder.data();
+        if (slot == previousSlot && holder.page() > 0) {
+            // a configured left-click replaces the built-in behaviour
+            if (!runEffects(player, clickEffects("nav.previous"))) {
+                openPage(player, holder, holder.page() - 1);
             }
+            return true;
         }
+        if (slot == nextSlot && holder.page() < pagesFor(data) - 1) {
+            if (!runEffects(player, clickEffects("nav.next"))) {
+                openPage(player, holder, holder.page() + 1);
+            }
+            return true;
+        }
+        if (slot == closeSlot) {
+            if (!runEffects(player, clickEffects("nav.close"))) {
+                player.closeInventory();
+            }
+            return true;
+        }
+        return false;
     }
 
     private void handleArmorSlot(Player player, WardrobeHolder holder, int setIndex, int row) {
@@ -470,6 +576,9 @@ public final class WardrobeMenu {
         boolean currentEmpty = current == null || current.getType().isAir();
 
         if (cursorEmpty && currentEmpty) {
+            return;
+        }
+        if (!currentEmpty && refusedByRules(player, false)) {
             return;
         }
         final ItemStack newCursor;
@@ -526,6 +635,11 @@ public final class WardrobeMenu {
         }
         int row = armorRow(item);
         if (row < 0) {
+            return false;
+        }
+        if (isSavingSlowly(holder.owner(), holder.scope())) {
+            playSound(player, "fail");
+            message(player, "save-pending");
             return false;
         }
         WardrobeData data = holder.data();
@@ -633,13 +747,61 @@ public final class WardrobeMenu {
 
     private void handleDye(Player player, WardrobeHolder holder, int setIndex) {
         WardrobeData data = holder.data();
+        if (refuseBound(player)) {
+            return;
+        }
         if (data.activeIndex() == setIndex) {
-            unequip(player, holder);
+            if (maySwap(player, holder, -1)) {
+                unequip(player, holder);
+            }
         } else if (!data.set(setIndex).isEmpty()) {
-            equip(player, holder, setIndex);
+            if (maySwap(player, holder, setIndex)) {
+                equip(player, holder, setIndex);
+            }
         } else {
             storeCurrent(player, holder, setIndex);
         }
+    }
+
+    // single pieces taken out of a set ignore the cooldown, or building a set by hand would take minutes
+    private boolean refusedByRules(Player player, boolean wholeSet) {
+        if (player.hasPermission(SwapRules.BYPASS)) {
+            return false;
+        }
+        SwapRules.Check check = swapRules.check(player.getUniqueId(), player.getWorld().getName());
+        Map<String, String> left = Map.of("seconds", Long.toString(check.seconds()));
+        switch (check.verdict()) {
+            case BLOCKED_WORLD -> plugin.messages().send(player, "swap-blocked-world", left);
+            case IN_COMBAT -> plugin.messages().send(player, "swap-in-combat", left);
+            case COOLDOWN -> {
+                if (!wholeSet) {
+                    return false;
+                }
+                plugin.messages().send(player, "swap-cooldown", left);
+            }
+            default -> {
+                return false;
+            }
+        }
+        playSound(player, "fail");
+        return true;
+    }
+
+    /** Whether the swap rules and other plugins let the player change to {@code target} (-1: only take off). */
+    private boolean maySwap(Player player, WardrobeHolder holder, int target) {
+        if (refusedByRules(player, true)) {
+            return false;
+        }
+        WardrobeData data = holder.data();
+        int from = data.activeIndex();
+        if (!new WardrobeEquipEvent(player, from + 1, target + 1).callEvent()) {
+            playSound(player, "fail");
+            return false;
+        }
+        // a listener may have done anything: only go on when nothing the swap was checked against has changed
+        return player.isOnline() && !player.isDead() && plugin.sessions().isLive(holder.owner(), data)
+                && holder.scope().equals(plugin.scopes().scopeFor(player)) && data.activeIndex() == from
+                && (target < 0 || !data.set(target).isEmpty()) && !refuseBound(player);
     }
 
     private void equip(Player player, WardrobeHolder holder, int target) {
@@ -669,6 +831,9 @@ public final class WardrobeMenu {
         if (result.outcome().succeeded()) {
             // equip and unequip move gear between player and table, so the player file is saved too
             boolean movedGear = result.outcome() != WardrobeActions.Outcome.STORED;
+            if (movedGear) {
+                swapRules.swapped(player.getUniqueId());
+            }
             persist(holder, movedGear, result.changed());
             render(player, holder);
         }
@@ -732,7 +897,12 @@ public final class WardrobeMenu {
                 message(player, "setup-empty");
                 return;
             }
-            equip(player, holder, setIndex);
+            if (refuseBound(player)) {
+                return;
+            }
+            if (maySwap(player, holder, setIndex)) {
+                equip(player, holder, setIndex);
+            }
         });
     }
 
@@ -759,6 +929,23 @@ public final class WardrobeMenu {
                         "number", Integer.toString(i + 1), "name", setName(data, i), "state", state));
             }
         });
+    }
+
+    // equip and unequip take the worn armor off, which Curse of Binding forbids; store is refused too,
+    // since a bound set stored that way could then never be unequipped. Creative ignores the curse, as in vanilla.
+    private boolean refuseBound(Player player) {
+        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE) {
+            return false;
+        }
+        for (ItemStack piece : wornSet(player).pieces()) {
+            if (piece != null && !piece.getType().isAir()
+                    && piece.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.BINDING_CURSE) > 0) {
+                playSound(player, "fail");
+                message(player, "bound-armor");
+                return true;
+            }
+        }
+        return false;
     }
 
     private ArmorSet wornSet(Player player) {
@@ -806,8 +993,8 @@ public final class WardrobeMenu {
         for (int index : indexes) {
             writes.add(WardrobeStorage.SlotWrite.of(data, index));
         }
-        plugin.storage().submit(() -> {
-            WardrobeStorage.SaveResult result = plugin.storage().saveAll(owner, scope, writes);
+        plugin.storage().save(owner, scope, writes, savePlayer ? WardrobeStorage.Change.GEAR : WardrobeStorage.Change.NAME,
+                result -> {
             if (!plugin.isEnabled()) {
                 return;                          // drained on disable: nobody left to tell
             }
@@ -826,9 +1013,10 @@ public final class WardrobeMenu {
                     return;
                 }
                 if (!saved) {
-                    // never silent: the gear is unaccounted for
+                    // never silent: until a retry lands, the gear is only in the recovery file
                     message(online, "save-failed");
-                } else if (savePlayer) {
+                }
+                if (savePlayer || !saved) {      // the recovery file is only usable with the player's side saved
                     savePlayerSoon(owner);
                 }
             });
@@ -838,17 +1026,93 @@ public final class WardrobeMenu {
     private final java.util.Set<UUID> pendingPlayerSaves = new java.util.HashSet<>();
     private static final long PLAYER_SAVE_DELAY_TICKS = 20L;
 
-    private void savePlayerSoon(UUID owner) {
+    /**
+     * Save the player file, and their RoyalSkyblock profile when that plugin is installed, about a second
+     * from now (coalesced per player). RoyalSkyblock restores inventories from its own rows, so the player
+     * file alone doesn't protect a Skyblock server from a crash.
+     */
+    public void savePlayerSoon(UUID owner) {
         if (!pendingPlayerSaves.add(owner)) {
             return;   // the scheduled save will include this change
         }
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner, 0), PLAYER_SAVE_DELAY_TICKS);
+    }
+
+    // a few seconds for a piece just taken out to be put down; after that an unrelated item held on the
+    // cursor must not keep holding back the save of moves that are already in the table
+    private static final int CURSOR_WAITS = 5;
+
+    private void savePlayerNowOrLater(UUID owner, int waited) {
+        Player online = plugin.getServer().getPlayer(owner);
+        if (online == null) {
             pendingPlayerSaves.remove(owner);
-            Player online = plugin.getServer().getPlayer(owner);
-            if (online != null) {
-                online.saveData();   // gone offline: the server saved them on quit
+            return;   // gone offline: the server and RoyalSkyblock saved them on quit
+        }
+        // neither save writes the cursor, so a piece still held there would be left out: wait until it's put down
+        if (!cursorEmpty(online) && waited < CURSOR_WAITS) {
+            plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner, waited + 1),
+                    PLAYER_SAVE_DELAY_TICKS);
+            return;
+        }
+        pendingPlayerSaves.remove(owner);
+        savePlayer(online);
+    }
+
+    // stores the player's side of their wardrobe changes and notes when it is known to be written
+    private void savePlayer(Player player) {
+        Runnable written = playerWritten(player);
+        if (plugin.skyblockSave().isActive()) {
+            player.saveData();                   // without RoyalSkyblock, saveNowAsync writes this same file
+        }
+        requestSave(player, written);
+    }
+
+    // neither save writes the cursor, so with something held there a save confirms nothing
+    private Runnable playerWritten(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        return scope == null || !cursorEmpty(player) ? () -> { }
+                : plugin.storage().playerSave(player.getUniqueId(), scope);
+    }
+
+    private void requestSave(Player player, Runnable written) {
+        plugin.skyblockSave().saveNowAsync(player.getUniqueId()).thenAccept(saved -> {
+            if (saved) {
+                written.run();
             }
-        }, PLAYER_SAVE_DELAY_TICKS);
+        });
+    }
+
+    /** Save a player who is leaving, if wardrobe changes of theirs are still on the way. */
+    void saveLeavingPlayer(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        if (scope != null && plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
+            savePlayer(player);
+        }
+    }
+
+    /**
+     * As {@link #saveLeavingPlayer}, on disable. RoyalSkyblock answers a finished save on the next tick, and
+     * there is none any more. A second request within a second of the first is folded into a save still to
+     * come, which now is the one RoyalSkyblock makes when it is disabled, after this plugin: that one answers
+     * directly.
+     */
+    void saveOnDisable(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        if (scope == null || !plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
+            return;
+        }
+        if (!cursorEmpty(player)) {
+            player.closeInventory();             // puts what they hold back into the inventory
+        }
+        savePlayer(player);
+        if (plugin.skyblockSave().isActive()) {
+            requestSave(player, playerWritten(player));
+        }
+    }
+
+    static boolean cursorEmpty(Player player) {
+        ItemStack cursor = player.getItemOnCursor();
+        return cursor == null || cursor.getType().isAir();
     }
 
     // a single piece moved between the wardrobe and the player's inventory: the table commits at once,
@@ -870,14 +1134,45 @@ public final class WardrobeMenu {
         return spec.build(ph, lore);
     }
 
-    private String pieces(ArmorSet set) {
+    /** What a set is made of: the name of the EcoArmor set when it is a whole one, else its pieces' names. */
+    public String pieces(ArmorSet set) {
         if (set == null || set.isEmpty()) {
             return gui.getString("no-pieces");
         }
+        String wholeSet = ecoArmorSet(set);
+        if (wholeSet != null) {
+            return gui.getString("whole-set").replace("%set%", prettyName(wholeSet));
+        }
         return Arrays.stream(set.pieces())
                 .filter(p -> p != null && !p.getType().isAir())
-                .map(p -> prettyName(p.getType().getKey().getKey()))
+                .map(WardrobeMenu::pieceName)
                 .collect(Collectors.joining(", "));
+    }
+
+    // the item's own name when it has one, so custom armor doesn't read "Player Head"
+    private static String pieceName(ItemStack piece) {
+        Component name = piece.getData(DataComponentTypes.CUSTOM_NAME);
+        if (name == null && piece.isDataOverridden(DataComponentTypes.ITEM_NAME)) {
+            name = piece.getData(DataComponentTypes.ITEM_NAME);
+        }
+        String plain = name == null ? "" : cleanName(PlainTextComponentSerializer.plainText().serialize(name));
+        return plain.isEmpty() ? prettyName(piece.getType().getKey().getKey()) : plain;
+    }
+
+    private static final NamespacedKey ECO_ARMOR_SET = new NamespacedKey("ecoarmor", "set");
+
+    // the set's id when all four pieces belong to the same EcoArmor set, else null
+    private static String ecoArmorSet(ArmorSet set) {
+        String found = null;
+        for (ItemStack piece : set.pieces()) {
+            String id = piece == null || piece.isEmpty() ? null
+                    : piece.getPersistentDataContainer().get(ECO_ARMOR_SET, PersistentDataType.STRING);
+            if (id == null || (found != null && !found.equals(id))) {
+                return null;
+            }
+            found = id;
+        }
+        return found;
     }
 
     private String date(long millis) {
@@ -909,7 +1204,13 @@ public final class WardrobeMenu {
 
     // row/column (1-indexed) or a raw slot, so configs in the old format keep working
     private int navSlot(String key, int def) {
-        return slotFrom("nav." + key, def);
+        int slot = slotFrom("nav." + key, def);
+        if (slot < 0 || slot >= SIZE || inGrid(slot, columns)) {
+            plugin.getLogger().warning("Menu entry 'nav." + key + "' is at slot " + slot + ", which is outside this"
+                    + " menu or on a gear slot; using the default slot instead.");
+            return def;
+        }
+        return slot;
     }
 
     private int slotFrom(String path, int def) {
@@ -944,6 +1245,10 @@ public final class WardrobeMenu {
 
     void notifySaved(Player player) {
         message(player, "save-recovered");
+    }
+
+    void notifyMoved(Player player, int sets) {
+        plugin.messages().send(player, "sets-moved", Map.of("sets", Integer.toString(sets)));
     }
 
     void notifyChangedElsewhere(Player player) {

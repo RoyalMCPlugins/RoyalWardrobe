@@ -1,6 +1,9 @@
 package com.mystipixel.royalwardrobe.command;
 
+import com.mystipixel.royalcommon.config.ConfigFile;
+import com.mystipixel.royalcommon.config.Yaml;
 import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
+import com.mystipixel.royalwardrobe.admin.AdminCommands;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -15,15 +18,18 @@ import java.util.Map;
 /**
  * {@code /wardrobe} opens the wardrobe; {@code /wardrobe equip <n>} swaps to a set without the GUI
  * (keybind/macro-friendly); {@code /wardrobe list} prints the sets; {@code /wardrobe reload}
- * re-reads config (permission {@code royalwardrobe.admin}). Everything else needs
+ * re-reads config and {@link AdminCommands} looks after other players' wardrobes (permission
+ * {@code royalwardrobe.admin}). Everything else needs
  * {@code royalwardrobe.use}.
  */
 public final class WardrobeCommand implements CommandExecutor, TabCompleter {
 
     private final RoyalWardrobePlugin plugin;
+    private final AdminCommands admin;
 
     public WardrobeCommand(RoyalWardrobePlugin plugin) {
         this.plugin = plugin;
+        this.admin = new AdminCommands(plugin);
     }
 
     @Override
@@ -36,13 +42,16 @@ public final class WardrobeCommand implements CommandExecutor, TabCompleter {
             // a typo would swap in defaults (a different scope placeholder, fewer pages), so check every
             // file first and change nothing if one doesn't parse
             java.util.List<String> broken = new java.util.ArrayList<>();
-            for (String name : java.util.List.of("config.yml", "messages.yml", "gui/wardrobe.yml")) {
-                String error = com.mystipixel.royalwardrobe.util.BundledYaml.error(
-                        new java.io.File(plugin.getDataFolder(), name));
+            for (ConfigFile file : plugin.configFiles()) {
+                String error = Yaml.problem(file.file(), file.name());
                 if (error != null) {
-                    broken.add(name);
-                    plugin.getLogger().severe(name + " has an error, so nothing was reloaded: " + error);
+                    broken.add(file.name());
+                    plugin.getLogger().severe("Nothing was reloaded: " + error);
                 }
+            }
+            if (broken.isEmpty()) {
+                // what is left to go wrong (a missing or empty file) keeps that one file's old copy and is logged
+                plugin.configFiles().stream().filter(file -> !file.reload().ok()).forEach(file -> broken.add(file.name()));
             }
             if (!broken.isEmpty()) {
                 plugin.messages().sendPlain(sender, "command.reload-failed",
@@ -51,11 +60,17 @@ public final class WardrobeCommand implements CommandExecutor, TabCompleter {
             }
             // close open wardrobes first: a menu laid out for the old shape would index slots that no longer exist
             plugin.sessions().invalidateAll();
-            plugin.reloadConfig();
-            plugin.messages().reload();
             plugin.menu().reload();
             plugin.reloadScopes();
             plugin.messages().sendPlain(sender, "command.reloaded", Map.of());
+            return true;
+        }
+        if (args.length >= 1 && AdminCommands.NAMES.contains(args[0].toLowerCase(Locale.ROOT))) {
+            if (!sender.hasPermission("royalwardrobe.admin")) {
+                plugin.messages().sendPlain(sender, "command.reload-no-permission", Map.of());
+                return true;
+            }
+            admin.run(sender, label, args);
             return true;
         }
         if (!(sender instanceof Player player)) {
@@ -95,9 +110,15 @@ public final class WardrobeCommand implements CommandExecutor, TabCompleter {
                     out.add(sub);
                 }
             }
-            if (sender.hasPermission("royalwardrobe.admin") && "reload".startsWith(prefix)) {
-                out.add("reload");
+            if (sender.hasPermission("royalwardrobe.admin")) {
+                for (String sub : List.of("reload", "view", "failed", "clear-damaged")) {
+                    if (sub.startsWith(prefix)) {
+                        out.add(sub);
+                    }
+                }
             }
+        } else if (AdminCommands.NAMES.contains(args[0].toLowerCase(Locale.ROOT))) {
+            return sender.hasPermission("royalwardrobe.admin") ? admin.complete(args) : out;
         } else if (args.length == 2 && args[0].equalsIgnoreCase("equip")) {
             for (int i = 1; i <= plugin.capacity(); i++) {
                 String n = Integer.toString(i);

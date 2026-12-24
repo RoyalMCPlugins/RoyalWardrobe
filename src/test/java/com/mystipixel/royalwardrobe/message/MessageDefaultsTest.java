@@ -205,7 +205,11 @@ class MessageDefaultsTest {
         when(plugin.getConfig()).thenReturn(new YamlConfiguration());
         when(plugin.getLogger()).thenReturn(Logger.getLogger("test"));
         when(plugin.getResource(anyString())).thenAnswer(i -> getClass().getResourceAsStream("/" + i.getArgument(0)));
-        return new MessageManager(plugin);
+        try {
+            return new MessageManager(plugin);
+        } catch (com.mystipixel.royalcommon.config.BadYamlException e) {
+            throw new AssertionError(e);
+        }
     }
 
     // YAML keeps only the last of two equal keys, silently dropping the first block

@@ -34,6 +34,25 @@ worn in, so anything the game lets you wear there counts, custom wearables inclu
 If the wardrobe can't be read (the database is down, say), it stays shut rather than opening empty:
 storing into a slot that only looks free would overwrite the set that is really there.
 
+### When the database goes away
+
+A change the database would not take is retried, and the wardrobe stays locked until it is through.
+Meanwhile it is kept in `plugins/RoyalWardrobe/unsaved-wardrobes.yml`, so stopping the server doesn't lose
+it: the next start stores it, provided the player's own inventory was saved along with it. Gear that can't
+be put back safely (the inventory save isn't confirmed, or the wardrobe changed since) is held in that file
+for an admin: `/wardrobe failed` lists it. Check whether the player still has the gear before giving it back.
+The file disappears once there is nothing left in it.
+
+The plugin does not start when `config.yml`, `messages.yml`, `gui/wardrobe.yml` or that file has a YAML
+error; the console names the file and line.
+
+### RoyalSkyblock co-ops
+
+When a member leaves a co-op, the sets saved on that profile follow the rest of their things: into the
+wardrobe of the profile they are paid out to, or, with forfeit rules, to whoever claims them. Unclaimed ones
+are deleted when the claim runs out, as are the owner's when a profile is deleted. Moved sets take the next
+free slots, past the player's limit if need be; gear in locked slots can always be taken out.
+
 ---
 
 ## Commands
@@ -44,13 +63,18 @@ storing into a slot that only looks free would overwrite the set that is really 
 /wardrobe list       List your sets
 /wardrobe reload     Reload config, messages, menu and scope; closes open wardrobes first.
                      Storage settings apply on restart.
+
+/wardrobe view <player> [profile]                   Look into a wardrobe, read-only
+/wardrobe failed [give|discard <id>]                Gear that could not be saved: list it, take it or drop it
+/wardrobe clear-damaged <player> <slot> [profile]   Empty an unreadable slot, keeping its data in a file
 ```
 
 ## Permissions
 
 ```text
 royalwardrobe.use     default: true    Open and use the wardrobe
-royalwardrobe.admin   default: op      /wardrobe reload
+royalwardrobe.admin   default: op      /wardrobe reload, view, failed and clear-damaged
+royalwardrobe.bypass  default: false   Ignore the cooldown, combat and world rules
 ```
 
 ### Slot limits
@@ -92,6 +116,12 @@ slots:
   permission: royalwardrobe.slots       # prefix for the numbered nodes above
   max: 18                               # hard ceiling
 
+swapping:                               # when a set may be put on or taken off; all off by default
+  cooldown-seconds: 0
+  combat-seconds: 0                     # after hitting or being hit by another player
+  combat-with-mobs: false
+  blocked-worlds: []
+
 wardrobe:
   # Scopes a wardrobe per RoyalSkyblock profile. Blank it for one wardrobe per player.
   scope-placeholder: "%royalskyblock_profile_id%"
@@ -100,9 +130,23 @@ wardrobe:
 Wardrobes are per profile whenever the placeholder's PlaceholderAPI expansion is registered. In that
 mode a player with no active profile can't open their wardrobe; it deliberately does not fall back to
 a per-player one, which every profile would share, making it a way to carry gear into or out of an
-Ironman profile.
+Ironman profile. Once per-profile mode has been seen, the server remembers it in
+`plugins/RoyalWardrobe/per-profile-scope.txt`, so a boot where RoyalSkyblock or PlaceholderAPI fails to
+load keeps wardrobes closed instead of opening the shared one. To move to one wardrobe per player on
+purpose, blank `scope-placeholder`.
 
 Switching storage backend does **not** migrate existing wardrobes.
+
+### Placeholders
+
+With PlaceholderAPI: `%royalwardrobe_active_name%`, `%royalwardrobe_active_slot%` (0 when no set is worn),
+`%royalwardrobe_used%` and `%royalwardrobe_slots%`. They answer from memory; a wardrobe that isn't loaded yet
+is loaded in the background.
+
+### For other plugins
+
+`com.mystipixel.royalwardrobe.api.WardrobeEquipEvent` fires before a set is put on, changed or taken off, and
+can be cancelled.
 
 ### `messages.yml`
 
