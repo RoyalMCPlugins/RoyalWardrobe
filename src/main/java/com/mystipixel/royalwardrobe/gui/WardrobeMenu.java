@@ -854,18 +854,23 @@ public final class WardrobeMenu {
         if (!pendingPlayerSaves.add(owner)) {
             return;   // the scheduled save will include this change
         }
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner), PLAYER_SAVE_DELAY_TICKS);
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner, 0), PLAYER_SAVE_DELAY_TICKS);
     }
 
-    private void savePlayerNowOrLater(UUID owner) {
+    // a few seconds for a piece just taken out to be put down; after that an unrelated item held on the
+    // cursor must not keep holding back the save of moves that are already in the table
+    private static final int CURSOR_WAITS = 5;
+
+    private void savePlayerNowOrLater(UUID owner, int waited) {
         Player online = plugin.getServer().getPlayer(owner);
         if (online == null) {
             pendingPlayerSaves.remove(owner);
             return;   // gone offline: the server and RoyalSkyblock saved them on quit
         }
         // neither save writes the cursor, so a piece still held there would be left out: wait until it's put down
-        if (!cursorEmpty(online)) {
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner), PLAYER_SAVE_DELAY_TICKS);
+        if (!cursorEmpty(online) && waited < CURSOR_WAITS) {
+            plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner, waited + 1),
+                    PLAYER_SAVE_DELAY_TICKS);
             return;
         }
         pendingPlayerSaves.remove(owner);
