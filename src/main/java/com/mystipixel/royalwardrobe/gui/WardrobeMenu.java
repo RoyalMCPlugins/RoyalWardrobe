@@ -1060,25 +1060,53 @@ public final class WardrobeMenu {
 
     // stores the player's side of their wardrobe changes and notes when it is known to be written
     private void savePlayer(Player player) {
-        UUID owner = player.getUniqueId();
-        String scope = plugin.scopes().scopeFor(player);
-        Runnable written = scope == null || !cursorEmpty(player) ? () -> { }
-                : plugin.storage().playerSave(owner, scope);
+        Runnable written = playerWritten(player);
         if (plugin.skyblockSave().isActive()) {
             player.saveData();                   // without RoyalSkyblock, saveNowAsync writes this same file
         }
-        plugin.skyblockSave().saveNowAsync(owner).thenAccept(saved -> {
+        requestSave(player, written);
+    }
+
+    // neither save writes the cursor, so with something held there a save confirms nothing
+    private Runnable playerWritten(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        return scope == null || !cursorEmpty(player) ? () -> { }
+                : plugin.storage().playerSave(player.getUniqueId(), scope);
+    }
+
+    private void requestSave(Player player, Runnable written) {
+        plugin.skyblockSave().saveNowAsync(player.getUniqueId()).thenAccept(saved -> {
             if (saved) {
                 written.run();
             }
         });
     }
 
-    /** Save a player who is leaving, or whose server is stopping, if wardrobe changes of theirs are still on the way. */
+    /** Save a player who is leaving, if wardrobe changes of theirs are still on the way. */
     void saveLeavingPlayer(Player player) {
         String scope = plugin.scopes().scopeFor(player);
         if (scope != null && plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
             savePlayer(player);
+        }
+    }
+
+    /**
+     * As {@link #saveLeavingPlayer}, on disable. RoyalSkyblock answers a finished save on the next tick, and
+     * there is none any more. A second request within a second of the first is folded into a save still to
+     * come, which now is the one RoyalSkyblock makes when it is disabled, after this plugin: that one answers
+     * directly.
+     */
+    void saveOnDisable(Player player) {
+        String scope = plugin.scopes().scopeFor(player);
+        if (scope == null || !plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
+            return;
+        }
+        if (!cursorEmpty(player)) {
+            player.closeInventory();             // puts what they hold back into the inventory
+        }
+        savePlayer(player);
+        if (plugin.skyblockSave().isActive()) {
+            requestSave(player, playerWritten(player));
         }
     }
 
