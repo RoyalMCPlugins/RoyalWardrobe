@@ -66,7 +66,8 @@ public final class WardrobeStorage {
     private static final Duration HANDOFF_WAIT = Duration.ofSeconds(5);
     private static final Duration HANDOFF_STALE = Duration.ofSeconds(60);
 
-    // a locked SQLite file is waited for 5 s per attempt; a write that still fails is retried later anyway
+    // while running: a locked SQLite file is waited for 5 s per attempt, and a write that still fails is
+    // reported to the player and retried later
     private static final int WRITE_ATTEMPTS = 2;
 
     // a write waiting longer than this for the database locks the wardrobe until it is through
@@ -118,22 +119,24 @@ public final class WardrobeStorage {
                     .sqliteFile("wardrobe.db")
                     .mysqlDatabase("royalwardrobe")
                     .build(), plugin.getDataFolder(), plugin.getLogger());
-            this.db = new TxRunner(database.dataSource(), WRITE_ATTEMPTS);
+            this.db = database.tx();             // patient: a failure here stops the plugin
             this.writer = Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "RoyalWardrobe-writer");
                 t.setDaemon(false);              // must finish its queue before the JVM exits
                 return t;
             });
             migrate();
-            this.handoff = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
-            handoff.createTable();
-            handoff.releaseLeftovers();
+            PlayerHandoff startup = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
+            startup.createTable();
+            startup.releaseLeftovers();
             if (database.dialect() == Dialect.MYSQL) {
                 this.duplicates = new DuplicateServerCheck(db, "wardrobe", serverId, plugin.getLogger());
                 duplicates.createTable();
             }
             replayUnsaved();
             runMoves(recovery.moves(), (move, sets) -> { });
+            this.db = new TxRunner(database.dataSource(), WRITE_ATTEMPTS);
+            this.handoff = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
             return true;
         } catch (BadYamlException | SQLException | IOException e) {
             plugin.getLogger().severe("RoyalWardrobe storage could not start: " + e.getMessage());
@@ -982,8 +985,13 @@ public final class WardrobeStorage {
         if (writer != null) {
             writer.shutdown();
             try {
-                // longer than one connection attempt; after a failed one the rest of the queue is skipped
-                if (!writer.awaitTermination(15, TimeUnit.SECONDS)) {
+                boolean done = writer.awaitTermination(2, TimeUnit.SECONDS);
+                if (!done) {
+                    writeRecovery();             // the server may be killed while this waits for the database
+                    // longer than one connection attempt; after a failed one the rest of the queue is skipped
+                    done = writer.awaitTermination(13, TimeUnit.SECONDS);
+                }
+                if (!done) {
                     gaveUp = true;
                     writer.shutdownNow();
                     // a wait for a locked SQLite file can't be interrupted; it ends within 5 s

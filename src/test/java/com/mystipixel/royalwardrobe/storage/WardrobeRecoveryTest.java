@@ -232,6 +232,52 @@ class WardrobeRecoveryTest {
     }
 
     @Test
+    void aStopWhileTheDatabaseIsLockedKeepsTheChangeForALateConfirmation() throws Exception {
+        start();
+        storage.load(owner, SCOPE, 3);
+        WardrobeStorage stopped = storage;
+        try (Connection lock = open(); Statement st = lock.createStatement()) {
+            st.execute("BEGIN IMMEDIATE");
+            storage.save(owner, SCOPE, slot("kept"), WardrobeStorage.Change.GEAR, result -> { });
+            Runnable saved = storage.playerSave(owner, SCOPE);
+            CompletableFuture<Void> stop = CompletableFuture.runAsync(() -> stopped.shutdown(false));
+            // on disk long before the database has given up, in case the server is killed meanwhile
+            for (int i = 0; i < 40 && !Files.exists(recoveryFile()); i++) {
+                Thread.sleep(100);
+            }
+            assertFalse(stop.isDone());
+            assertTrue(Files.readString(recoveryFile()).contains("player-saved: false"));
+            stop.get(25, TimeUnit.SECONDS);
+            assertTrue(Thread.getAllStackTraces().keySet().stream()
+                    .noneMatch(t -> t.isAlive() && t.getName().equals("RoyalWardrobe-writer")));
+            saved.run();                         // RoyalSkyblock stops after this plugin
+            assertTrue(Files.readString(recoveryFile()).contains("player-saved: true"));
+            st.execute("ROLLBACK");
+        }
+        storage = null;
+        start();
+        assertEquals("kept", storage.load(owner, SCOPE, 3).name(0));
+    }
+
+    @Test
+    void aStartWaitsForADatabaseLockedForAWhile() throws Exception {
+        start();
+        stop(true);
+        try (Connection lock = open(); Statement st = lock.createStatement()) {
+            st.execute("BEGIN IMMEDIATE");
+            CompletableFuture<Void> unlock = CompletableFuture.runAsync(() -> {
+                try {
+                    st.execute("ROLLBACK");
+                } catch (SQLException e) {
+                    throw new IllegalStateException(e);
+                }
+            }, CompletableFuture.delayedExecutor(12, TimeUnit.SECONDS));
+            start();
+            unlock.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void aMovedWardrobeKeepsWhatTheTargetHadAndLeavesTheWornSetOut() throws Exception {
         start();
         row("left", 0, "WORN", 1);
