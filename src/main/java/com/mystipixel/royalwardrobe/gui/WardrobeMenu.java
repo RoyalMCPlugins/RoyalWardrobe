@@ -8,13 +8,18 @@ import com.mystipixel.royalwardrobe.util.Text;
 import com.mystipixel.royalwardrobe.wardrobe.ArmorSet;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeActions;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeData;
+import com.mystipixel.royalwardrobe.api.WardrobeEquipEvent;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.Equippable;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.permissions.PermissionAttachmentInfo;
 
 import java.time.Instant;
@@ -44,6 +49,7 @@ public final class WardrobeMenu {
 
     private final RoyalWardrobePlugin plugin;
     private final TextInput textInput;
+    private final SwapRules swapRules;
     private FileConfiguration gui;
     private int columns;
     private int pages;
@@ -56,14 +62,16 @@ public final class WardrobeMenu {
     private final Map<String, ItemSpec> specs = new HashMap<>();
     private final Map<String, ItemStack> fixedItems = new HashMap<>();
 
-    public WardrobeMenu(RoyalWardrobePlugin plugin, TextInput textInput) {
+    public WardrobeMenu(RoyalWardrobePlugin plugin, TextInput textInput, SwapRules swapRules) {
         this.plugin = plugin;
+        this.swapRules = swapRules;
         this.textInput = textInput;
         reload();
     }
 
     public void reload() {
         this.gui = plugin.gui();
+        swapRules.configure(plugin.getConfig().getConfigurationSection("swapping"));
         this.columns = Math.max(1, Math.min(9, gui.getInt("columns-per-page", 9)));
         this.pages = Math.max(1, gui.getInt("pages", 2));
         int base = NAV_ROW * 9;
@@ -395,6 +403,58 @@ public final class WardrobeMenu {
         player.updateInventory();
     }
 
+    /** Show an admin a copy of someone's wardrobe. {@code wearer} is the owner when they are playing on it, else null. */
+    public void openView(Player viewer, String ownerName, WardrobeData data, Player wearer) {
+        openViewPage(viewer, new WardrobeViewHolder(ownerName, data,
+                wearer == null ? ArmorSet.empty() : wornSet(wearer).snapshot()), 0);
+    }
+
+    private void openViewPage(Player viewer, WardrobeViewHolder view, int page) {
+        WardrobeData data = view.data();
+        Inventory inv = plugin.getServer().createInventory(view, SIZE, Text.of(gui.getString("view.title")
+                .replace("%player%", view.ownerName()).replace("%page%", Integer.toString(page + 1))
+                .replace("%pages%", Integer.toString(pagesFor(data)))));
+        view.show(page, inv);
+        ItemStack navFiller = item("nav.filler", null, Map.of());
+        for (int i = 0; i < SIZE; i++) {
+            inv.setItem(i, navFiller.clone());
+        }
+        for (int c = 0; c < columns && page * columns + c < data.capacity(); c++) {
+            int setIndex = page * columns + c;
+            boolean active = data.activeIndex() == setIndex;
+            ArmorSet set = active ? view.worn() : data.set(setIndex);
+            for (int row = 0; row < ArmorSet.SIZE; row++) {
+                ItemStack piece = set.piece(row);
+                inv.setItem(c + row * 9, data.isCorrupt(setIndex) ? item("corrupt-slot.item", null, Map.of())
+                        : piece != null && !piece.getType().isAir() ? piece.clone()
+                        : item("empty-slot.item", null, Map.of()));
+            }
+            Map<String, String> ph = setPlaceholders(set, setIndex, data);
+            inv.setItem(c + DYE_ROW * 9, data.isCorrupt(setIndex) ? item("view.corrupt.item", "view.corrupt.lore", ph)
+                    : active ? item("view.worn.item", "view.worn.lore", ph)
+                    : set.isEmpty() ? item("view.empty.item", null, ph)
+                    : item("view.set.item", "view.set.lore", ph));
+        }
+        if (page > 0) {
+            inv.setItem(previousSlot, item("nav.previous.item", "nav.previous.lore", Map.of()));
+        }
+        if (page < pagesFor(data) - 1) {
+            inv.setItem(nextSlot, item("nav.next.item", "nav.next.lore", Map.of()));
+        }
+        inv.setItem(closeSlot, item("nav.close.item", "nav.close.lore", Map.of()));
+        viewer.openInventory(inv);
+    }
+
+    void handleViewClick(Player viewer, WardrobeViewHolder view, int slot) {
+        if (slot == closeSlot) {
+            viewer.closeInventory();
+        } else if (slot == previousSlot && view.page() > 0) {
+            openViewPage(viewer, view, view.page() - 1);
+        } else if (slot == nextSlot && view.page() < pagesFor(view.data()) - 1) {
+            openViewPage(viewer, view, view.page() + 1);
+        }
+    }
+
     /** The default or player-given name for a set, used in dyes, lists and messages alike. */
     public String setName(WardrobeData data, int setIndex) {
         String custom = data.name(setIndex);
@@ -404,12 +464,17 @@ public final class WardrobeMenu {
                 : gui.getString("default-name").replace("%number%", Integer.toString(setIndex + 1));
     }
 
-    private ItemStack dyeFor(ArmorSet set, boolean active, int setIndex, WardrobeData data) {
+    private Map<String, String> setPlaceholders(ArmorSet set, int setIndex, WardrobeData data) {
         Map<String, String> ph = new HashMap<>();
         ph.put("number", Integer.toString(setIndex + 1));
         ph.put("set_name", setName(data, setIndex));
         ph.put("pieces", pieces(set));
         ph.put("first_worn", date(data.firstWorn(setIndex)));
+        return ph;
+    }
+
+    private ItemStack dyeFor(ArmorSet set, boolean active, int setIndex, WardrobeData data) {
+        Map<String, String> ph = setPlaceholders(set, setIndex, data);
         if (active) {
             return item("dye.unequip.item", "dye.unequip.lore", ph);
         }
@@ -511,6 +576,9 @@ public final class WardrobeMenu {
         boolean currentEmpty = current == null || current.getType().isAir();
 
         if (cursorEmpty && currentEmpty) {
+            return;
+        }
+        if (!currentEmpty && refusedByRules(player, false)) {
             return;
         }
         final ItemStack newCursor;
@@ -683,12 +751,57 @@ public final class WardrobeMenu {
             return;
         }
         if (data.activeIndex() == setIndex) {
-            unequip(player, holder);
+            if (maySwap(player, holder, -1)) {
+                unequip(player, holder);
+            }
         } else if (!data.set(setIndex).isEmpty()) {
-            equip(player, holder, setIndex);
+            if (maySwap(player, holder, setIndex)) {
+                equip(player, holder, setIndex);
+            }
         } else {
             storeCurrent(player, holder, setIndex);
         }
+    }
+
+    // single pieces taken out of a set ignore the cooldown, or building a set by hand would take minutes
+    private boolean refusedByRules(Player player, boolean wholeSet) {
+        if (player.hasPermission(SwapRules.BYPASS)) {
+            return false;
+        }
+        SwapRules.Check check = swapRules.check(player.getUniqueId(), player.getWorld().getName());
+        Map<String, String> left = Map.of("seconds", Long.toString(check.seconds()));
+        switch (check.verdict()) {
+            case BLOCKED_WORLD -> plugin.messages().send(player, "swap-blocked-world", left);
+            case IN_COMBAT -> plugin.messages().send(player, "swap-in-combat", left);
+            case COOLDOWN -> {
+                if (!wholeSet) {
+                    return false;
+                }
+                plugin.messages().send(player, "swap-cooldown", left);
+            }
+            default -> {
+                return false;
+            }
+        }
+        playSound(player, "fail");
+        return true;
+    }
+
+    /** Whether the swap rules and other plugins let the player change to {@code target} (-1: only take off). */
+    private boolean maySwap(Player player, WardrobeHolder holder, int target) {
+        if (refusedByRules(player, true)) {
+            return false;
+        }
+        WardrobeData data = holder.data();
+        int from = data.activeIndex();
+        if (!new WardrobeEquipEvent(player, from + 1, target + 1).callEvent()) {
+            playSound(player, "fail");
+            return false;
+        }
+        // a listener may have done anything: only go on when nothing the swap was checked against has changed
+        return player.isOnline() && !player.isDead() && plugin.sessions().isLive(holder.owner(), data)
+                && holder.scope().equals(plugin.scopes().scopeFor(player)) && data.activeIndex() == from
+                && (target < 0 || !data.set(target).isEmpty()) && !refuseBound(player);
     }
 
     private void equip(Player player, WardrobeHolder holder, int target) {
@@ -718,6 +831,9 @@ public final class WardrobeMenu {
         if (result.outcome().succeeded()) {
             // equip and unequip move gear between player and table, so the player file is saved too
             boolean movedGear = result.outcome() != WardrobeActions.Outcome.STORED;
+            if (movedGear) {
+                swapRules.swapped(player.getUniqueId());
+            }
             persist(holder, movedGear, result.changed());
             render(player, holder);
         }
@@ -784,7 +900,9 @@ public final class WardrobeMenu {
             if (refuseBound(player)) {
                 return;
             }
-            equip(player, holder, setIndex);
+            if (maySwap(player, holder, setIndex)) {
+                equip(player, holder, setIndex);
+            }
         });
     }
 
@@ -913,7 +1031,7 @@ public final class WardrobeMenu {
      * from now (coalesced per player). RoyalSkyblock restores inventories from its own rows, so the player
      * file alone doesn't protect a Skyblock server from a crash.
      */
-    void savePlayerSoon(UUID owner) {
+    public void savePlayerSoon(UUID owner) {
         if (!pendingPlayerSaves.add(owner)) {
             return;   // the scheduled save will include this change
         }
@@ -988,14 +1106,45 @@ public final class WardrobeMenu {
         return spec.build(ph, lore);
     }
 
-    private String pieces(ArmorSet set) {
+    /** What a set is made of: the name of the EcoArmor set when it is a whole one, else its pieces' names. */
+    public String pieces(ArmorSet set) {
         if (set == null || set.isEmpty()) {
             return gui.getString("no-pieces");
         }
+        String wholeSet = ecoArmorSet(set);
+        if (wholeSet != null) {
+            return gui.getString("whole-set").replace("%set%", prettyName(wholeSet));
+        }
         return Arrays.stream(set.pieces())
                 .filter(p -> p != null && !p.getType().isAir())
-                .map(p -> prettyName(p.getType().getKey().getKey()))
+                .map(WardrobeMenu::pieceName)
                 .collect(Collectors.joining(", "));
+    }
+
+    // the item's own name when it has one, so custom armor doesn't read "Player Head"
+    private static String pieceName(ItemStack piece) {
+        Component name = piece.getData(DataComponentTypes.CUSTOM_NAME);
+        if (name == null && piece.isDataOverridden(DataComponentTypes.ITEM_NAME)) {
+            name = piece.getData(DataComponentTypes.ITEM_NAME);
+        }
+        String plain = name == null ? "" : cleanName(PlainTextComponentSerializer.plainText().serialize(name));
+        return plain.isEmpty() ? prettyName(piece.getType().getKey().getKey()) : plain;
+    }
+
+    private static final NamespacedKey ECO_ARMOR_SET = new NamespacedKey("ecoarmor", "set");
+
+    // the set's id when all four pieces belong to the same EcoArmor set, else null
+    private static String ecoArmorSet(ArmorSet set) {
+        String found = null;
+        for (ItemStack piece : set.pieces()) {
+            String id = piece == null || piece.isEmpty() ? null
+                    : piece.getPersistentDataContainer().get(ECO_ARMOR_SET, PersistentDataType.STRING);
+            if (id == null || (found != null && !found.equals(id))) {
+                return null;
+            }
+            found = id;
+        }
+        return found;
     }
 
     private String date(long millis) {

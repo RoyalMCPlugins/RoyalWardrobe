@@ -1,5 +1,6 @@
 package com.mystipixel.royalwardrobe;
 
+import com.mystipixel.royalwardrobe.gui.SwapRules;
 import com.mystipixel.royalwardrobe.gui.WardrobeMenu;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.gui.WardrobeMenuListener;
@@ -64,7 +65,9 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(sessions, this);
         this.textInput = new com.mystipixel.royalwardrobe.gui.TextInput(this, messages);
         getServer().getPluginManager().registerEvents(textInput, this);
-        this.menu = new WardrobeMenu(this, textInput);
+        SwapRules swapRules = new SwapRules(System::currentTimeMillis);
+        getServer().getPluginManager().registerEvents(swapRules, this);
+        this.menu = new WardrobeMenu(this, textInput, swapRules);
 
         getServer().getPluginManager().registerEvents(new WardrobeMenuListener(this), this);
         if (getCommand("wardrobe") != null) {
@@ -82,6 +85,11 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
                 heartbeatTicks, heartbeatTicks);
         getServer().getScheduler().runTaskTimer(this, sessions::runMoves, heartbeatTicks, heartbeatTicks);
         SkyblockEvents.register(this);
+        if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            var expansion = new com.mystipixel.royalwardrobe.hooks.WardrobeExpansion(this);
+            expansion.register();
+            getServer().getPluginManager().registerEvents(expansion, this);
+        }
 
         setupMetrics();
         // expansions register after plugins enable, so per-profile mode is decided on each open instead

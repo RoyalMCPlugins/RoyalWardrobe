@@ -57,6 +57,18 @@ class UnsavedWritesTest {
     }
 
     @Test
+    void aLatePlayerSaveDoesNotConfirmANewerChange() {
+        var first = slot(0, "first");
+        writes.queued(KEY, first, false, 0);
+        long mark = writes.mark(KEY);
+        writes.settled(KEY, first);
+        writes.queued(KEY, slot(0, "second"), false, 0);
+        writes.failed(KEY);
+        writes.playerSaved(KEY, mark);
+        assertFalse(pending(false).getFirst().playerSaved());
+    }
+
+    @Test
     void aWriteStuckOnTheDatabaseCountsAsSlowUntilItEnds() {
         long now = TimeUnit.SECONDS.toNanos(10);
         writes.queued(KEY, slot(0, "set"), false, now);

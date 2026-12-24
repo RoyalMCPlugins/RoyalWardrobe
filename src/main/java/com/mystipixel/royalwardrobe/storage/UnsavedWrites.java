@@ -38,6 +38,8 @@ final class UnsavedWrites {
         private long savedChanges = -1;
     }
 
+    // shared and never restarted, so a late player save can't be taken for one of a newer change
+    private long changeCount;
     private final Map<Key, Entry> entries = new HashMap<>();
 
     /** @param retry the same state again, so a player save already confirmed for it still counts */
@@ -46,7 +48,7 @@ final class UnsavedWrites {
         writes.forEach(write -> entry.slots.put(write.idx(), write));
         entry.inFlight.add(now);
         if (!retry) {
-            entry.changes++;
+            entry.changes = ++changeCount;
         }
     }
 
@@ -101,6 +103,11 @@ final class UnsavedWrites {
     synchronized boolean needsPlayerSave(Key key) {
         Entry entry = entries.get(key);
         return entry != null && entry.savedChanges != entry.changes;
+    }
+
+    /** Wardrobes with a write the database would not take, still being retried. */
+    synchronized int failedCount() {
+        return (int) entries.values().stream().filter(entry -> entry.failed).count();
     }
 
     synchronized boolean isEmpty() {

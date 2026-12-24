@@ -52,6 +52,8 @@ public final class RecoveryFile {
     private List<Unsaved> unsaved = List.of();
     private final List<Held> held = new ArrayList<>();
     private final List<Move> moves = new ArrayList<>();
+    // never used twice while the server runs: an admin may act on a list from a minute ago
+    private int nextId = 1;
 
     RecoveryFile(DataFile file) {
         this.file = file;
@@ -79,6 +81,7 @@ public final class RecoveryFile {
                         number(map, "slot").intValue() - 1, text(map, "armor"), Reason.valueOf(text(map, "reason")),
                         number(map, "version").longValue(), number(map, "time").longValue()));
             }
+            nextId = Math.max(yaml.getInt("next-id", 1), held.stream().mapToInt(Held::id).max().orElse(0) + 1);
             for (Map<?, ?> map : yaml.getMapList("moves")) {
                 boolean delete = map.get("to-owner") == null;
                 moves.add(new Move(uuid(map, "from-owner"), text(map, "from-scope"),
@@ -150,7 +153,6 @@ public final class RecoveryFile {
     }
 
     private boolean addHeld(UUID owner, String scope, List<StoredSlot> slots, Reason reason, long version, long time) {
-        int next = held.stream().mapToInt(Held::id).max().orElse(0) + 1;
         boolean added = false;
         for (StoredSlot slot : slots) {
             // clicks made before the first refusal came back: each holds the slot's whole contents
@@ -158,7 +160,7 @@ public final class RecoveryFile {
                     && old.version() == version && old.idx() == slot.idx() && old.owner().equals(owner)
                     && old.scope().equals(scope));
             if (!slot.armor().isBlank()) {
-                held.add(new Held(next++, owner, scope, slot.idx(), slot.armor(), reason, version, time));
+                held.add(new Held(nextId++, owner, scope, slot.idx(), slot.armor(), reason, version, time));
                 added = true;
             }
         }
@@ -220,6 +222,7 @@ public final class RecoveryFile {
             yaml.set("unsaved", unsaved.stream().map(RecoveryFile::map).toList());
         }
         if (!held.isEmpty()) {
+            yaml.set("next-id", nextId);
             yaml.set("held", held.stream().map(RecoveryFile::map).toList());
         }
         if (!moves.isEmpty()) {
