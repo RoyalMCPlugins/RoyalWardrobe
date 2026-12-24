@@ -572,6 +572,18 @@ public final class WardrobeStorage {
     }
 
     private void writeRecovery() {
+        // shutdown() interrupts a writer that takes too long, and a file can't be written by an interrupted thread
+        boolean interrupted = Thread.interrupted();
+        try {
+            writeRecoveryNow();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void writeRecoveryNow() {
         synchronized (recoveryOrder) {
             List<RecoveryFile.Unsaved> unsavedNow = new ArrayList<>();
             for (UnsavedWrites.Pending p : writes.pending(known, keepEverything, playersAlwaysSaved)) {

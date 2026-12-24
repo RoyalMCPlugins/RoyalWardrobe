@@ -232,6 +232,19 @@ class WardrobeRecoveryTest {
     }
 
     @Test
+    void anInterruptedThreadStillWritesTheRecoveryFile() throws Exception {
+        start();
+        storage.load(owner, SCOPE, 3);
+        breakTable();
+        save("kept");
+        Files.delete(recoveryFile());
+        Thread.currentThread().interrupt();
+        storage.playerSave(owner, SCOPE).run();
+        assertTrue(Thread.interrupted());        // still set for whoever sent it
+        assertTrue(Files.exists(recoveryFile()));
+    }
+
+    @Test
     void aStopWhileTheDatabaseIsLockedKeepsTheChangeForALateConfirmation() throws Exception {
         start();
         storage.load(owner, SCOPE, 3);
