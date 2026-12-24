@@ -321,6 +321,98 @@ public final class WardrobeStorage {
         return decode(owner, scope, rows, capacity);
     }
 
+    /** Read a wardrobe for an admin to look at, without claiming its owner. Null when it can't be read. Writer thread. */
+    public WardrobeData peek(UUID owner, String scope, int capacity) {
+        try (Connection c = database.dataSource().getConnection()) {
+            return decode(owner, scope, readRows(c, owner, scope), capacity);
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.WARNING, "Could not read the wardrobe of " + owner + "/" + scope, e);
+            return null;
+        }
+    }
+
+    /** The scopes this player has a wardrobe in, or null when that can't be read. Writer thread. */
+    public List<String> scopes(UUID owner) {
+        try (Connection c = database.dataSource().getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT DISTINCT scope FROM wardrobe_sets WHERE owner = ? ORDER BY scope")) {
+            st.setString(1, owner.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                List<String> scopes = new ArrayList<>();
+                while (rs.next()) {
+                    scopes.add(rs.getString(1));
+                }
+                return scopes;
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.WARNING, "Could not read the wardrobes of " + owner, e);
+            return null;
+        }
+    }
+
+    public enum ClearOutcome { CLEARED, NOT_DAMAGED, FAILED }
+
+    /** @param file where the damaged data was kept, inside the plugin folder; null unless cleared */
+    public record Cleared(ClearOutcome outcome, String file) {
+    }
+
+    /**
+     * Empty a slot whose stored set can't be decoded, after copying what is there to a file. The caller has
+     * dropped any live copy and made sure no other server has the wardrobe open. Writer thread.
+     */
+    public Cleared clearDamaged(UUID owner, String scope, int idx) {
+        String name = "damaged/" + owner + "_" + scope.replaceAll("[^A-Za-z0-9-]", "_") + "_slot" + (idx + 1) + "_"
+                + System.currentTimeMillis() + ".txt";
+        try {
+            boolean cleared = db.inTransaction(tx -> {
+                Connection c = tx.connection();
+                long version = lockVersion(tx, owner, scope);
+                RecoveryFile.StoredSlot row = readRows(c, owner, scope).stream()
+                        .filter(slot -> slot.idx() == idx && isDamaged(slot)).findFirst().orElse(null);
+                if (row == null) {
+                    return false;
+                }
+                try {
+                    java.nio.file.Path file = plugin.getDataFolder().toPath().resolve(name);
+                    java.nio.file.Files.createDirectories(file.getParent());
+                    java.nio.file.Files.writeString(file, String.valueOf(row.armor()));
+                } catch (IOException e) {
+                    throw new SQLException("the damaged data could not be copied to " + name, e);
+                }
+                deleteRow(c, owner, scope, idx);
+                setVersion(c, owner, scope, version + 1);
+                return true;
+            });
+            known.remove(new UnsavedWrites.Key(owner, scope));
+            if (!cleared) {
+                return new Cleared(ClearOutcome.NOT_DAMAGED, null);
+            }
+            plugin.getLogger().info("Cleared damaged wardrobe slot " + (idx + 1) + " of " + owner + "/" + scope
+                    + "; its data is in " + name + ".");
+            return new Cleared(ClearOutcome.CLEARED, name);
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.SEVERE, "Could not clear wardrobe slot " + (idx + 1) + " of " + owner + "/"
+                    + scope, e);
+            return new Cleared(ClearOutcome.FAILED, null);
+        }
+    }
+
+    private static boolean isDamaged(RecoveryFile.StoredSlot slot) {
+        if (slot.active()) {
+            return false;
+        }
+        try {
+            ItemCodec.decode(slot.armor());
+            return false;
+        } catch (RuntimeException damaged) {
+            return true;
+        }
+    }
+
+    /** How many wardrobes have changes the database would not take, still being retried. */
+    public int failingWardrobes() {
+        return writes.failedCount();
+    }
+
     private static List<RecoveryFile.StoredSlot> readRows(Connection c, UUID owner, String scope) throws SQLException {
         List<RecoveryFile.StoredSlot> rows = new ArrayList<>();
         try (PreparedStatement st = c.prepareStatement("SELECT idx, armor, first_worn, active, set_name"

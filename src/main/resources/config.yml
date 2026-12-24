@@ -36,5 +36,17 @@ wardrobe:
   # In per-profile mode a player with no active profile can't open the wardrobe.
   scope-placeholder: "%royalskyblock_profile_id%"
 
+# When a player may put on or take off a saved set, in the menu and with /wardrobe equip. All off by default.
+# royalwardrobe.bypass ignores these rules; nobody has it by default, ops included.
+swapping:
+  # Seconds between two swaps. 0 = no wait.
+  cooldown-seconds: 0
+  # Seconds after hitting or being hit by another player during which sets can't be swapped. 0 = off.
+  combat-seconds: 0
+  # Count fights with mobs as combat too.
+  combat-with-mobs: false
+  # Worlds where sets can't be swapped, e.g. [pvp_arena]
+  blocked-worlds: []
+
 # Chat feedback lives in messages.yml; menu text (buttons, lore) lives in gui/wardrobe.yml.
 

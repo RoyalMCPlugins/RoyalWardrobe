@@ -40,7 +40,8 @@ A change the database would not take is retried, and the wardrobe stays locked u
 Meanwhile it is kept in `plugins/RoyalWardrobe/unsaved-wardrobes.yml`, so stopping the server doesn't lose
 it: the next start stores it, provided the player's own inventory was saved along with it. Gear that can't
 be put back safely (the inventory save isn't confirmed, or the wardrobe changed since) is held in that file
-for an admin. The file disappears once there is nothing left in it.
+for an admin: `/wardrobe failed` lists it. Check whether the player still has the gear before giving it back.
+The file disappears once there is nothing left in it.
 
 The plugin does not start when `config.yml`, `messages.yml`, `gui/wardrobe.yml` or that file has a YAML
 error; the console names the file and line.
@@ -62,13 +63,18 @@ free slots, past the player's limit if need be; gear in locked slots can always 
 /wardrobe list       List your sets
 /wardrobe reload     Reload config, messages, menu and scope; closes open wardrobes first.
                      Storage settings apply on restart.
+
+/wardrobe view <player> [profile]                   Look into a wardrobe, read-only
+/wardrobe failed [give|discard <id>]                Gear that could not be saved: list it, take it or drop it
+/wardrobe clear-damaged <player> <slot> [profile]   Empty an unreadable slot, keeping its data in a file
 ```
 
 ## Permissions
 
 ```text
 royalwardrobe.use     default: true    Open and use the wardrobe
-royalwardrobe.admin   default: op      /wardrobe reload
+royalwardrobe.admin   default: op      /wardrobe reload, view, failed and clear-damaged
+royalwardrobe.bypass  default: false   Ignore the cooldown, combat and world rules
 ```
 
 ### Slot limits
@@ -110,6 +116,12 @@ slots:
   permission: royalwardrobe.slots       # prefix for the numbered nodes above
   max: 18                               # hard ceiling
 
+swapping:                               # when a set may be put on or taken off; all off by default
+  cooldown-seconds: 0
+  combat-seconds: 0                     # after hitting or being hit by another player
+  combat-with-mobs: false
+  blocked-worlds: []
+
 wardrobe:
   # Scopes a wardrobe per RoyalSkyblock profile. Blank it for one wardrobe per player.
   scope-placeholder: "%royalskyblock_profile_id%"
@@ -124,6 +136,17 @@ load keeps wardrobes closed instead of opening the shared one. To move to one wa
 purpose, blank `scope-placeholder`.
 
 Switching storage backend does **not** migrate existing wardrobes.
+
+### Placeholders
+
+With PlaceholderAPI: `%royalwardrobe_active_name%`, `%royalwardrobe_active_slot%` (0 when no set is worn),
+`%royalwardrobe_used%` and `%royalwardrobe_slots%`. They answer from memory; a wardrobe that isn't loaded yet
+is loaded in the background.
+
+### For other plugins
+
+`com.mystipixel.royalwardrobe.api.WardrobeEquipEvent` fires before a set is put on, changed or taken off, and
+can be cancelled.
 
 ### `messages.yml`
 

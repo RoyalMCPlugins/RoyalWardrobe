@@ -103,6 +103,11 @@ final class UnsavedWrites {
         return entry != null && entry.savedChanges != entry.changes;
     }
 
+    /** Wardrobes with a write the database would not take, still being retried. */
+    synchronized int failedCount() {
+        return (int) entries.values().stream().filter(entry -> entry.failed).count();
+    }
+
     synchronized boolean isEmpty() {
         return entries.isEmpty();
     }

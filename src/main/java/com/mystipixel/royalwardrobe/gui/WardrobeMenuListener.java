@@ -28,6 +28,13 @@ public final class WardrobeMenuListener implements Listener {
     // listener could un-cancel it, letting vanilla move items into or out of the grid uncontrolled.
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onClick(InventoryClickEvent event) {
+        if (event.getInventory().getHolder() instanceof WardrobeViewHolder view) {
+            event.setCancelled(true);            // an admin's view holds copies
+            if (event.getWhoClicked() instanceof Player viewer) {
+                plugin.menu().handleViewClick(viewer, view, event.getRawSlot());
+            }
+            return;
+        }
         if (!(event.getInventory().getHolder() instanceof WardrobeHolder holder)) {
             return;
         }
@@ -78,6 +85,10 @@ public final class WardrobeMenuListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onDrag(InventoryDragEvent event) {
+        if (event.getInventory().getHolder() instanceof WardrobeViewHolder) {
+            event.setCancelled(true);
+            return;
+        }
         if (!(event.getInventory().getHolder() instanceof WardrobeHolder)) {
             return;
         }

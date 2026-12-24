@@ -172,6 +172,19 @@ public final class WardrobeSessions implements Listener {
         return null;
     }
 
+    /** The live copy for this scope, or null when none is loaded. */
+    public WardrobeData liveData(UUID owner, String scope) {
+        Session session = live.get(owner);
+        return session != null && session.scope().equals(scope) ? session.data() : null;
+    }
+
+    /** Load a wardrobe ahead of use. Does nothing while a change to it isn't saved. */
+    public void preload(Player player, String scope, int capacity) {
+        if (!hasUnsavedWrites(player.getUniqueId(), scope) && loading.get(player.getUniqueId()) == null) {
+            with(player, scope, capacity, session -> { }, failure -> { });
+        }
+    }
+
     /** Whether {@code data} is still the live copy. A callback that outlived its session must not write. */
     public boolean isLive(UUID owner, WardrobeData data) {
         Session session = live.get(owner);
@@ -181,7 +194,8 @@ public final class WardrobeSessions implements Listener {
     /** Close every open wardrobe and forget every live copy, e.g. before the menu's shape changes. */
     public void invalidateAll() {
         for (Player player : plugin.getServer().getOnlinePlayers()) {
-            if (player.getOpenInventory().getTopInventory().getHolder() instanceof WardrobeHolder) {
+            if (player.getOpenInventory().getTopInventory().getHolder() instanceof WardrobeHolder
+                    || player.getOpenInventory().getTopInventory().getHolder() instanceof WardrobeViewHolder) {
                 player.closeInventory();
             }
         }

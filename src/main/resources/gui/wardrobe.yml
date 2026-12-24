@@ -21,6 +21,8 @@ never-worn: "&7—"
 default-name: "Setup #%number%"
 # %pieces% for a set with no armor in it.
 no-pieces: "empty"
+# %pieces% for a set whose four pieces all belong to one EcoArmor set (%set% is its name).
+whole-set: "%set% set"
 
 # Sound names: BLOCK_CHEST_OPEN style or a namespaced key (minecraft:block.chest.open).
 sounds:
@@ -102,6 +104,30 @@ dye:
       - "&8Right-click to rename"
       - ""
       - "&eClick to unequip"
+
+# The read-only copy an admin sees with /wardrobe view <player>. Navigation is shared with the menu.
+# The title also takes %player%.
+view:
+  title: "&8%player%'s wardrobe &7(%page%/%pages%)"
+  set:
+    item: 'pink_dye name:"&d#%number% %set_name%"'
+    lore:
+      - "&7Pieces: &f%pieces%"
+      - "&7First worn: &f%first_worn%"
+  worn:
+    item: 'lime_dye name:"&a#%number% %set_name%"'
+    lore:
+      - "&7Worn right now, so its armor is on the"
+      - "&7player. It shows only while they are online."
+      - "&7First worn: &f%first_worn%"
+  empty:
+    item: 'gray_dye name:"&7#%number% Empty"'
+  corrupt:
+    item: 'structure_void name:"&4&lDamaged Slot #%number%"'
+    lore:
+      - "&7Its data can't be read back."
+      - "&7/wardrobe clear-damaged keeps a copy"
+      - "&7in a file and empties the slot."
 
 # Bottom navigation. Buttons are placed by row/column (1-indexed) or a raw 'slot:' index.
 # A 'left-click:' list replaces a button's built-in behaviour:
