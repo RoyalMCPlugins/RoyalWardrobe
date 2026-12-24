@@ -8,6 +8,7 @@ import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royalcommon.config.ConfigFile;
 import com.mystipixel.royalcommon.hooks.SkyblockSave;
 import com.mystipixel.royalcommon.util.Startup;
+import com.mystipixel.royalwardrobe.hooks.SkyblockEvents;
 import com.mystipixel.royalwardrobe.scope.ScopeResolver;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import java.util.Locale;
@@ -80,6 +81,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
                 () -> storage.submit(storage::tick),
                 heartbeatTicks, heartbeatTicks);
         getServer().getScheduler().runTaskTimer(this, sessions::runMoves, heartbeatTicks, heartbeatTicks);
+        SkyblockEvents.register(this);
 
         setupMetrics();
         // expansions register after plugins enable, so per-profile mode is decided on each open instead
