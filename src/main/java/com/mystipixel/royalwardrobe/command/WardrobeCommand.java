@@ -1,5 +1,7 @@
 package com.mystipixel.royalwardrobe.command;
 
+import com.mystipixel.royalcommon.config.ConfigFile;
+import com.mystipixel.royalcommon.config.Yaml;
 import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -36,13 +38,16 @@ public final class WardrobeCommand implements CommandExecutor, TabCompleter {
             // a typo would swap in defaults (a different scope placeholder, fewer pages), so check every
             // file first and change nothing if one doesn't parse
             java.util.List<String> broken = new java.util.ArrayList<>();
-            for (String name : java.util.List.of("config.yml", "messages.yml", "gui/wardrobe.yml")) {
-                String error = com.mystipixel.royalwardrobe.util.BundledYaml.error(
-                        new java.io.File(plugin.getDataFolder(), name));
+            for (ConfigFile file : plugin.configFiles()) {
+                String error = Yaml.problem(file.file(), file.name());
                 if (error != null) {
-                    broken.add(name);
-                    plugin.getLogger().severe(name + " has an error, so nothing was reloaded: " + error);
+                    broken.add(file.name());
+                    plugin.getLogger().severe("Nothing was reloaded: " + error);
                 }
+            }
+            if (broken.isEmpty()) {
+                // what is left to go wrong (a missing or empty file) keeps that one file's old copy and is logged
+                plugin.configFiles().stream().filter(file -> !file.reload().ok()).forEach(file -> broken.add(file.name()));
             }
             if (!broken.isEmpty()) {
                 plugin.messages().sendPlain(sender, "command.reload-failed",
@@ -51,8 +56,6 @@ public final class WardrobeCommand implements CommandExecutor, TabCompleter {
             }
             // close open wardrobes first: a menu laid out for the old shape would index slots that no longer exist
             plugin.sessions().invalidateAll();
-            plugin.reloadConfig();
-            plugin.messages().reload();
             plugin.menu().reload();
             plugin.reloadScopes();
             plugin.messages().sendPlain(sender, "command.reloaded", Map.of());

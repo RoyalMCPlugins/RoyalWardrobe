@@ -4,7 +4,10 @@ import com.mystipixel.royalwardrobe.gui.WardrobeMenu;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.gui.WardrobeMenuListener;
 import com.mystipixel.royalwardrobe.gui.WardrobeSessions;
-import com.mystipixel.royalwardrobe.hooks.SkyblockSaveHook;
+import com.mystipixel.royalcommon.config.BadYamlException;
+import com.mystipixel.royalcommon.config.ConfigFile;
+import com.mystipixel.royalcommon.hooks.SkyblockSave;
+import com.mystipixel.royalcommon.util.Startup;
 import com.mystipixel.royalwardrobe.scope.ScopeResolver;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import java.util.Locale;
@@ -30,21 +33,32 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
     private com.mystipixel.royalwardrobe.gui.TextInput textInput;
     private MessageManager messages;
     private org.bukkit.scheduler.BukkitTask heartbeatTask;
-    private SkyblockSaveHook skyblockSave;
+    private SkyblockSave skyblockSave;
+    private ConfigFile config;
+    private ConfigFile gui;
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
-        this.storage = new WardrobeStorage(this);
-        if (!storage.connect()) {
-            getLogger().severe("Storage failed to initialise, disabling RoyalWardrobe.");
+        // a file with a typo must stop the start: on the shipped defaults a MySQL server would open an empty
+        // local database, and gear stored there would be stranded once the typo is fixed
+        try {
+            this.config = ConfigFile.of(this, "config.yml").build();
+            config.load();
+            this.gui = ConfigFile.of(this, "gui/wardrobe.yml").build();
+            gui.load();
+            this.messages = new MessageManager(this);
+        } catch (BadYamlException e) {
+            Startup.fail(this, "RoyalWardrobe did not start", e);
+            return;
+        }
+        WardrobeStorage connecting = new WardrobeStorage(this);
+        if (!connecting.connect()) {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+        this.storage = connecting;
         reloadScopes();
-        this.skyblockSave = new SkyblockSaveHook(getLogger());
-        getServer().getPluginManager().registerEvents(skyblockSave, this);
-        this.messages = new MessageManager(this);
+        this.skyblockSave = SkyblockSave.register(this);
         this.sessions = new WardrobeSessions(this);
         getServer().getPluginManager().registerEvents(sessions, this);
         this.textInput = new com.mystipixel.royalwardrobe.gui.TextInput(this, messages);
@@ -65,6 +79,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         this.heartbeatTask = getServer().getScheduler().runTaskTimerAsynchronously(this,
                 () -> storage.submit(storage::tick),
                 heartbeatTicks, heartbeatTicks);
+        getServer().getScheduler().runTaskTimer(this, sessions::runMoves, heartbeatTicks, heartbeatTicks);
 
         setupMetrics();
         // expansions register after plugins enable, so per-profile mode is decided on each open instead
@@ -86,8 +101,37 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
             sessions.flushFailedWrites();
         }
         if (storage != null) {
-            storage.shutdown();
+            // without RoyalSkyblock the server saves every player file after this; with it, only a save it
+            // confirmed counts
+            storage.shutdown(skyblockSave.canConfirm() && !skyblockSave.isActive());
         }
+    }
+
+    @Override
+    public org.bukkit.configuration.file.FileConfiguration getConfig() {
+        return config == null ? new org.bukkit.configuration.file.YamlConfiguration() : config.yaml();
+    }
+
+    @Override
+    public void reloadConfig() {
+        if (config != null) {
+            config.reload();
+        }
+    }
+
+    @Override
+    public void saveDefaultConfig() {
+        // ConfigFile.load() copies it out
+    }
+
+    /** {@code config.yml} and {@code gui/wardrobe.yml}, for the reload command. */
+    public java.util.List<ConfigFile> configFiles() {
+        return java.util.List.of(config, gui, messages.file());
+    }
+
+    /** The menu file in use. */
+    public org.bukkit.configuration.file.YamlConfiguration gui() {
+        return gui.yaml();
     }
 
     /** Number of set slots in the wardrobe menu (the mask's content region). */
@@ -126,7 +170,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
     }
 
     /** Saves a player's RoyalSkyblock profile on request; does nothing without RoyalSkyblock. */
-    public SkyblockSaveHook skyblockSave() {
+    public SkyblockSave skyblockSave() {
         return skyblockSave;
     }
 

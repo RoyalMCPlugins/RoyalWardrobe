@@ -35,6 +35,9 @@ save-failed: "&cYour wardrobe could not be saved — tell an admin before changi
 save-pending: "&cYour last wardrobe change isn't saved yet. The wardrobe stays locked until it is."
 save-recovered: "&aYour wardrobe has been saved and can be used again."
 
+# RoyalSkyblock only: sets saved on a co-op profile the player left (or claimed) are now in this wardrobe.
+sets-moved: "&aSaved sets moved into this profile's wardrobe: &f{sets}&a."
+
 # Shown when the wardrobe can't be read (database down, for instance).
 load-failed: "&cYour wardrobe couldn't be loaded right now. Try again shortly."
 # The player switched profile while their wardrobe was still loading, so nothing was changed.

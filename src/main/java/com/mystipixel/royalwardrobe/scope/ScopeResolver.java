@@ -77,6 +77,11 @@ public final class ScopeResolver {
         return seenExpansion;
     }
 
+    /** Whether scopes are RoyalSkyblock's own profile ids, so its events can be matched to wardrobes. */
+    public boolean usesRoyalSkyblockIds() {
+        return placeholder.equalsIgnoreCase("%royalskyblock_profile_id%");
+    }
+
     /** Per-profile, but the placeholder's expansion isn't registered: wardrobes stay closed until it is. */
     public boolean waitingForExpansion() {
         return perProfile() && !registered();

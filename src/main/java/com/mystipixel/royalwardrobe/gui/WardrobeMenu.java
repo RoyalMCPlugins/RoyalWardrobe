@@ -4,7 +4,6 @@ import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
 import com.mystipixel.royalwardrobe.gui.menu.ItemSpec;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
-import com.mystipixel.royalwardrobe.util.BundledYaml;
 import com.mystipixel.royalwardrobe.util.Text;
 import com.mystipixel.royalwardrobe.wardrobe.ArmorSet;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeActions;
@@ -18,7 +17,6 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.permissions.PermissionAttachmentInfo;
 
-import java.io.File;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -65,11 +63,7 @@ public final class WardrobeMenu {
     }
 
     public void reload() {
-        File file = new File(plugin.getDataFolder(), "gui/wardrobe.yml");
-        if (!file.exists()) {
-            plugin.saveResource("gui/wardrobe.yml", false);
-        }
-        this.gui = BundledYaml.load(plugin, "gui/wardrobe.yml");
+        this.gui = plugin.gui();
         this.columns = Math.max(1, Math.min(9, gui.getInt("columns-per-page", 9)));
         this.pages = Math.max(1, gui.getInt("pages", 2));
         int base = NAV_ROW * 9;
@@ -145,7 +139,8 @@ public final class WardrobeMenu {
         if (player.isDead()) {
             return;                              // gear put on a dead body is lost on respawn
         }
-        if (plugin.sessions().hasUnsavedWrites(player.getUniqueId(), scope)) {
+        if (plugin.sessions().hasUnsavedWrites(player.getUniqueId(), scope)
+                || isSavingSlowly(player.getUniqueId(), scope)) {
             playSound(player, "fail");
             message(player, "save-pending");
             return;
@@ -162,6 +157,11 @@ public final class WardrobeMenu {
                 default -> message(player, "load-failed");
             }
         });
+    }
+
+    // a database that stopped answering: every further move would only be more gear waiting on it
+    private boolean isSavingSlowly(UUID owner, String scope) {
+        return plugin.storage().isSavingSlowly(owner, scope);
     }
 
     private void openPage(Player player, WardrobeHolder holder, int page) {
@@ -431,6 +431,11 @@ public final class WardrobeMenu {
         if (row <= DYE_ROW && (col >= columns || holder.page() * columns + col >= data.capacity())) {
             return;
         }
+        if (row <= DYE_ROW && isSavingSlowly(holder.owner(), holder.scope())) {
+            playSound(player, "fail");
+            message(player, "save-pending");
+            return;
+        }
         if (row <= DYE_ROW && data.isCorrupt(holder.page() * columns + col)) {
             playSound(player, "fail");
             message(player, "slot-corrupt");
@@ -562,6 +567,11 @@ public final class WardrobeMenu {
         }
         int row = armorRow(item);
         if (row < 0) {
+            return false;
+        }
+        if (isSavingSlowly(holder.owner(), holder.scope())) {
+            playSound(player, "fail");
+            message(player, "save-pending");
             return false;
         }
         WardrobeData data = holder.data();
@@ -865,8 +875,7 @@ public final class WardrobeMenu {
         for (int index : indexes) {
             writes.add(WardrobeStorage.SlotWrite.of(data, index));
         }
-        plugin.storage().submit(() -> {
-            WardrobeStorage.SaveResult result = plugin.storage().saveAll(owner, scope, writes);
+        plugin.storage().save(owner, scope, writes, false, result -> {
             if (!plugin.isEnabled()) {
                 return;                          // drained on disable: nobody left to tell
             }
@@ -885,9 +894,10 @@ public final class WardrobeMenu {
                     return;
                 }
                 if (!saved) {
-                    // never silent: the gear is unaccounted for
+                    // never silent: until a retry lands, the gear is only in the recovery file
                     message(online, "save-failed");
-                } else if (savePlayer) {
+                }
+                if (savePlayer || !saved) {      // the recovery file is only usable with the player's side saved
                     savePlayerSoon(owner);
                 }
             });
@@ -926,8 +936,16 @@ public final class WardrobeMenu {
             return;
         }
         pendingPlayerSaves.remove(owner);
-        online.saveData();
-        plugin.skyblockSave().saveNow(owner);
+        boolean complete = cursorEmpty(online);
+        Runnable written = plugin.storage().playerSave(owner);
+        if (plugin.skyblockSave().isActive()) {
+            online.saveData();                   // without RoyalSkyblock, saveNowAsync writes this same file
+        }
+        plugin.skyblockSave().saveNowAsync(owner).thenAccept(saved -> {
+            if (saved && complete) {
+                written.run();
+            }
+        });
     }
 
     static boolean cursorEmpty(Player player) {
@@ -1034,6 +1052,10 @@ public final class WardrobeMenu {
 
     void notifySaved(Player player) {
         message(player, "save-recovered");
+    }
+
+    void notifyMoved(Player player, int sets) {
+        plugin.messages().send(player, "sets-moved", Map.of("sets", Integer.toString(sets)));
     }
 
     void notifyChangedElsewhere(Player player) {

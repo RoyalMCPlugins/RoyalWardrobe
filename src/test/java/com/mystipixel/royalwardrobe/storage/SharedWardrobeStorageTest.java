@@ -41,7 +41,7 @@ class SharedWardrobeStorageTest {
 
     @AfterEach
     void close() {
-        opened.forEach(WardrobeStorage::shutdown);
+        opened.forEach(storage -> storage.shutdown(true));
     }
 
     @Test
