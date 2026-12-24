@@ -16,6 +16,8 @@ inventory-full: "&cMake room in your inventory first."
 # Per-profile wardrobes only: the player has no active profile right now.
 no-profile: "&cJoin or create a profile before using your wardrobe."
 slot-corrupt: "&cThat wardrobe slot is damaged and can't be used — tell an admin."
+# Worn armor with Curse of Binding can't be taken off, so the wardrobe won't swap it.
+bound-armor: "&cYou're wearing armor with Curse of Binding, so it can't be swapped."
 
 renamed: "&aSetup renamed."
 nothing-to-rename: "&cStore a setup there first, then name it."

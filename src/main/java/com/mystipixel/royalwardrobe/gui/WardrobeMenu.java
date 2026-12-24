@@ -168,6 +168,11 @@ public final class WardrobeMenu {
                 .replace("%pages%", Integer.toString(totalPages));
     }
 
+    /** Whether {@code slot} is one of the grid's gear or dye slots, which buttons must not cover. */
+    static boolean inGrid(int slot, int columns) {
+        return slot >= 0 && slot / 9 <= DYE_ROW && slot % 9 < columns;
+    }
+
     private record Button(int index, String spec, List<String> lore, List<Map<?, ?>> effects) {
     }
 
@@ -187,9 +192,16 @@ public final class WardrobeMenu {
                         + " or slot, skipping.");
                 continue;
             }
-            if (index < NAV_ROW * 9) {
-                plugin.getLogger().warning("Button " + i + " sits at slot " + index + ", inside the wardrobe"
-                        + " grid: it will cover a gear slot. Move it to the bottom row if that wasn't intended.");
+            if (index >= SIZE) {
+                plugin.getLogger().warning("Button " + i + " in the wardrobe menu is at slot " + index
+                        + ", outside the menu, skipping.");
+                continue;
+            }
+            if (inGrid(index, columns)) {
+                // drawn over a gear slot it would hide a stored piece, so it is left out
+                plugin.getLogger().warning("Button " + i + " sits at slot " + index + ", on a gear slot of the"
+                        + " wardrobe grid, skipping. Put it on the bottom row or in a column past columns-per-page.");
+                continue;
             }
             List<String> lore = new ArrayList<>();
             Object rawLore = entry.get("lore");
@@ -351,7 +363,7 @@ public final class WardrobeMenu {
                             : item("empty-slot.item", null, Map.of()));
                 }
             }
-            inv.setItem(c + DYE_ROW * 9, locked
+            inv.setItem(c + DYE_ROW * 9, locked && !active
                     ? item("dye.locked.item", "dye.locked.lore",
                             Map.of("number", Integer.toString(setIndex + 1)))
                     : dyeFor(set, active, setIndex, data));
@@ -401,6 +413,10 @@ public final class WardrobeMenu {
         int col = slot % 9;
         WardrobeData data = holder.data();
 
+        // buttons and navigation first: they may sit in a column past the grid, not only on the bottom row
+        if (handleButtonOrNav(player, holder, slot)) {
+            return;
+        }
         if (row <= DYE_ROW && (col >= columns || holder.page() * columns + col >= data.capacity())) {
             return;
         }
@@ -425,7 +441,9 @@ public final class WardrobeMenu {
                 return;
             }
             int setIndex = holder.page() * columns + col;
-            if (holder.isLocked(setIndex)) {
+            // a set worn from a slot that has since been locked (a lapsed rank) can still be taken off
+            boolean unequipLocked = !rightClick && data.activeIndex() == setIndex;
+            if (holder.isLocked(setIndex) && !unequipLocked) {
                 playSound(player, "fail");
                 message(player, "slot-locked");
                 return;
@@ -435,31 +453,38 @@ public final class WardrobeMenu {
             } else {
                 handleDye(player, holder, setIndex);
             }
-            return;
         }
+    }
+
+    private boolean handleButtonOrNav(Player player, WardrobeHolder holder, int slot) {
         // admin buttons first, so one can sit on the nav row without being swallowed by paging
         for (Button button : buttons) {
             if (button.index() == slot) {
                 runEffects(player, button.effects());
-                return;
+                return true;
             }
         }
-        if (row == NAV_ROW) {
-            if (slot == previousSlot && holder.page() > 0) {
-                // a configured left-click replaces the built-in behaviour
-                if (!runEffects(player, clickEffects("nav.previous"))) {
-                    openPage(player, holder, holder.page() - 1);
-                }
-            } else if (slot == nextSlot && holder.page() < pagesFor(data) - 1) {
-                if (!runEffects(player, clickEffects("nav.next"))) {
-                    openPage(player, holder, holder.page() + 1);
-                }
-            } else if (slot == closeSlot) {
-                if (!runEffects(player, clickEffects("nav.close"))) {
-                    player.closeInventory();
-                }
+        WardrobeData data = holder.data();
+        if (slot == previousSlot && holder.page() > 0) {
+            // a configured left-click replaces the built-in behaviour
+            if (!runEffects(player, clickEffects("nav.previous"))) {
+                openPage(player, holder, holder.page() - 1);
             }
+            return true;
         }
+        if (slot == nextSlot && holder.page() < pagesFor(data) - 1) {
+            if (!runEffects(player, clickEffects("nav.next"))) {
+                openPage(player, holder, holder.page() + 1);
+            }
+            return true;
+        }
+        if (slot == closeSlot) {
+            if (!runEffects(player, clickEffects("nav.close"))) {
+                player.closeInventory();
+            }
+            return true;
+        }
+        return false;
     }
 
     private void handleArmorSlot(Player player, WardrobeHolder holder, int setIndex, int row) {
@@ -633,6 +658,9 @@ public final class WardrobeMenu {
 
     private void handleDye(Player player, WardrobeHolder holder, int setIndex) {
         WardrobeData data = holder.data();
+        if (refuseBound(player)) {
+            return;
+        }
         if (data.activeIndex() == setIndex) {
             unequip(player, holder);
         } else if (!data.set(setIndex).isEmpty()) {
@@ -732,6 +760,9 @@ public final class WardrobeMenu {
                 message(player, "setup-empty");
                 return;
             }
+            if (refuseBound(player)) {
+                return;
+            }
             equip(player, holder, setIndex);
         });
     }
@@ -759,6 +790,19 @@ public final class WardrobeMenu {
                         "number", Integer.toString(i + 1), "name", setName(data, i), "state", state));
             }
         });
+    }
+
+    // equip, store and unequip all end with the worn armor coming off, which Curse of Binding forbids
+    private boolean refuseBound(Player player) {
+        for (ItemStack piece : wornSet(player).pieces()) {
+            if (piece != null && !piece.getType().isAir()
+                    && piece.getEnchantmentLevel(org.bukkit.enchantments.Enchantment.BINDING_CURSE) > 0) {
+                playSound(player, "fail");
+                message(player, "bound-armor");
+                return true;
+            }
+        }
+        return false;
     }
 
     private ArmorSet wornSet(Player player) {
@@ -909,7 +953,13 @@ public final class WardrobeMenu {
 
     // row/column (1-indexed) or a raw slot, so configs in the old format keep working
     private int navSlot(String key, int def) {
-        return slotFrom("nav." + key, def);
+        int slot = slotFrom("nav." + key, def);
+        if (slot < 0 || slot >= SIZE || inGrid(slot, columns)) {
+            plugin.getLogger().warning("Menu entry 'nav." + key + "' is at slot " + slot + ", which is outside this"
+                    + " menu or on a gear slot; using the default slot instead.");
+            return def;
+        }
+        return slot;
     }
 
     private int slotFrom(String path, int def) {

@@ -100,7 +100,10 @@ wardrobe:
 Wardrobes are per profile whenever the placeholder's PlaceholderAPI expansion is registered. In that
 mode a player with no active profile can't open their wardrobe; it deliberately does not fall back to
 a per-player one, which every profile would share, making it a way to carry gear into or out of an
-Ironman profile.
+Ironman profile. Once per-profile mode has been seen, the server remembers it in
+`plugins/RoyalWardrobe/per-profile-scope.txt`, so a boot where RoyalSkyblock or PlaceholderAPI fails to
+load keeps wardrobes closed instead of opening the shared one. To move to one wardrobe per player on
+purpose, blank `scope-placeholder`.
 
 Switching storage backend does **not** migrate existing wardrobes.
 
