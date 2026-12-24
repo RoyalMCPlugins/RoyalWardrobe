@@ -4,6 +4,7 @@ import com.mystipixel.royalwardrobe.gui.WardrobeMenu;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.gui.WardrobeMenuListener;
 import com.mystipixel.royalwardrobe.gui.WardrobeSessions;
+import com.mystipixel.royalwardrobe.hooks.SkyblockSaveHook;
 import com.mystipixel.royalwardrobe.scope.ScopeResolver;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import java.util.Locale;
@@ -28,6 +29,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
     private com.mystipixel.royalwardrobe.gui.TextInput textInput;
     private MessageManager messages;
     private org.bukkit.scheduler.BukkitTask heartbeatTask;
+    private SkyblockSaveHook skyblockSave;
 
     @Override
     public void onEnable() {
@@ -39,6 +41,8 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
             return;
         }
         reloadScopes();
+        this.skyblockSave = new SkyblockSaveHook(getLogger());
+        getServer().getPluginManager().registerEvents(skyblockSave, this);
         this.messages = new MessageManager(this);
         this.sessions = new WardrobeSessions(this);
         getServer().getPluginManager().registerEvents(sessions, this);
@@ -114,6 +118,11 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
 
     public WardrobeSessions sessions() {
         return sessions;
+    }
+
+    /** Saves a player's RoyalSkyblock profile on request; does nothing without RoyalSkyblock. */
+    public SkyblockSaveHook skyblockSave() {
+        return skyblockSave;
     }
 
     // opt out globally in plugins/bStats/config.yml

@@ -138,17 +138,24 @@ public final class WardrobeMenu {
             message(player, "no-profile");
             return;
         }
+        if (player.isDead()) {
+            return;                              // gear put on a dead body is lost on respawn
+        }
         if (plugin.sessions().hasUnsavedWrites(player.getUniqueId(), scope)) {
             playSound(player, "fail");
             message(player, "save-pending");
             return;
         }
         plugin.sessions().with(player, scope, capacity(), action, failure -> {
+            if (failure == WardrobeSessions.LoadFailure.DEAD) {
+                return;
+            }
             playSound(player, "fail");
-            if (failure == WardrobeSessions.LoadFailure.BUSY) {
-                message(player, "load-busy");
-            } else {
-                message(player, "load-failed");
+            switch (failure) {
+                case BUSY -> message(player, "load-busy");
+                case SAVE_PENDING -> message(player, "save-pending");
+                case PROFILE_CHANGED -> message(player, "profile-changed");
+                default -> message(player, "load-failed");
             }
         });
     }
@@ -838,17 +845,42 @@ public final class WardrobeMenu {
     private final java.util.Set<UUID> pendingPlayerSaves = new java.util.HashSet<>();
     private static final long PLAYER_SAVE_DELAY_TICKS = 20L;
 
-    private void savePlayerSoon(UUID owner) {
+    /**
+     * Save the player file, and their RoyalSkyblock profile when that plugin is installed, about a second
+     * from now (coalesced per player). RoyalSkyblock restores inventories from its own rows, so the player
+     * file alone doesn't protect a Skyblock server from a crash.
+     */
+    void savePlayerSoon(UUID owner) {
         if (!pendingPlayerSaves.add(owner)) {
             return;   // the scheduled save will include this change
         }
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner, 0), PLAYER_SAVE_DELAY_TICKS);
+    }
+
+    // a few seconds for a piece just taken out to be put down; after that an unrelated item held on the
+    // cursor must not keep holding back the save of moves that are already in the table
+    private static final int CURSOR_WAITS = 5;
+
+    private void savePlayerNowOrLater(UUID owner, int waited) {
+        Player online = plugin.getServer().getPlayer(owner);
+        if (online == null) {
             pendingPlayerSaves.remove(owner);
-            Player online = plugin.getServer().getPlayer(owner);
-            if (online != null) {
-                online.saveData();   // gone offline: the server saved them on quit
-            }
-        }, PLAYER_SAVE_DELAY_TICKS);
+            return;   // gone offline: the server and RoyalSkyblock saved them on quit
+        }
+        // neither save writes the cursor, so a piece still held there would be left out: wait until it's put down
+        if (!cursorEmpty(online) && waited < CURSOR_WAITS) {
+            plugin.getServer().getScheduler().runTaskLater(plugin, () -> savePlayerNowOrLater(owner, waited + 1),
+                    PLAYER_SAVE_DELAY_TICKS);
+            return;
+        }
+        pendingPlayerSaves.remove(owner);
+        online.saveData();
+        plugin.skyblockSave().saveNow(owner);
+    }
+
+    static boolean cursorEmpty(Player player) {
+        ItemStack cursor = player.getItemOnCursor();
+        return cursor == null || cursor.getType().isAir();
     }
 
     // a single piece moved between the wardrobe and the player's inventory: the table commits at once,

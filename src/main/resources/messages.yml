@@ -33,6 +33,8 @@ save-recovered: "&aYour wardrobe has been saved and can be used again."
 
 # Shown when the wardrobe can't be read (database down, for instance).
 load-failed: "&cYour wardrobe couldn't be loaded right now. Try again shortly."
+# The player switched profile while their wardrobe was still loading, so nothing was changed.
+profile-changed: "&cYour profile changed while your wardrobe was loading, so nothing was changed. Try again."
 # Servers sharing one database: the server the player came from hasn't finished saving their wardrobe.
 load-busy: "&eYour wardrobe is still being saved on another server. Try again in a moment."
 # Servers sharing one database: another server changed this wardrobe, so the change here wasn't saved over it.
