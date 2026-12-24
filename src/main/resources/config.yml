@@ -37,6 +37,7 @@ wardrobe:
   scope-placeholder: "%royalskyblock_profile_id%"
 
 # When a player may put on or take off a saved set, in the menu and with /wardrobe equip. All off by default.
+# In combat and in blocked worlds single pieces can't be taken out of a stored set either.
 # royalwardrobe.bypass ignores these rules; nobody has it by default, ops included.
 swapping:
   # Seconds between two swaps. 0 = no wait.

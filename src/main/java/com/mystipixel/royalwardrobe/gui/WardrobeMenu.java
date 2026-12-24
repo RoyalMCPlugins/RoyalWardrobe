@@ -578,6 +578,9 @@ public final class WardrobeMenu {
         if (cursorEmpty && currentEmpty) {
             return;
         }
+        if (!currentEmpty && refusedByRules(player, false)) {
+            return;
+        }
         final ItemStack newCursor;
         if (cursorEmpty) {
             newCursor = current;
@@ -760,21 +763,34 @@ public final class WardrobeMenu {
         }
     }
 
-    /** Whether the swap rules and other plugins let the player change to {@code target} (-1: only take off). */
-    private boolean maySwap(Player player, WardrobeHolder holder, int target) {
-        if (!player.hasPermission(SwapRules.BYPASS)) {
-            SwapRules.Check check = swapRules.check(player.getUniqueId(), player.getWorld().getName());
-            Map<String, String> left = Map.of("seconds", Long.toString(check.seconds()));
-            switch (check.verdict()) {
-                case BLOCKED_WORLD -> plugin.messages().send(player, "swap-blocked-world", left);
-                case IN_COMBAT -> plugin.messages().send(player, "swap-in-combat", left);
-                case COOLDOWN -> plugin.messages().send(player, "swap-cooldown", left);
-                default -> { }
+    // single pieces taken out of a set ignore the cooldown, or building a set by hand would take minutes
+    private boolean refusedByRules(Player player, boolean wholeSet) {
+        if (player.hasPermission(SwapRules.BYPASS)) {
+            return false;
+        }
+        SwapRules.Check check = swapRules.check(player.getUniqueId(), player.getWorld().getName());
+        Map<String, String> left = Map.of("seconds", Long.toString(check.seconds()));
+        switch (check.verdict()) {
+            case BLOCKED_WORLD -> plugin.messages().send(player, "swap-blocked-world", left);
+            case IN_COMBAT -> plugin.messages().send(player, "swap-in-combat", left);
+            case COOLDOWN -> {
+                if (!wholeSet) {
+                    return false;
+                }
+                plugin.messages().send(player, "swap-cooldown", left);
             }
-            if (check.verdict() != SwapRules.Verdict.ALLOWED) {
-                playSound(player, "fail");
+            default -> {
                 return false;
             }
+        }
+        playSound(player, "fail");
+        return true;
+    }
+
+    /** Whether the swap rules and other plugins let the player change to {@code target} (-1: only take off). */
+    private boolean maySwap(Player player, WardrobeHolder holder, int target) {
+        if (refusedByRules(player, true)) {
+            return false;
         }
         WardrobeData data = holder.data();
         int from = data.activeIndex();

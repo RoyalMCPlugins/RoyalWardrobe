@@ -132,6 +132,8 @@ public final class WardrobeSessions implements Listener {
                 loading.remove(id);
                 Player player = plugin.getServer().getPlayer(id);
                 if (player == null) {
+                    // asked for while they were leaving, after their release: the load claimed them again
+                    releaseIfGone(id);
                     return;
                 }
                 if (data == null) {
@@ -179,9 +181,9 @@ public final class WardrobeSessions implements Listener {
     }
 
     /** Load a wardrobe ahead of use. Does nothing while a change to it isn't saved. */
-    public void preload(Player player, String scope, int capacity) {
+    public void preload(Player player, String scope, int capacity, Consumer<LoadFailure> failed) {
         if (!hasUnsavedWrites(player.getUniqueId(), scope) && loading.get(player.getUniqueId()) == null) {
-            with(player, scope, capacity, session -> { }, failure -> { });
+            with(player, scope, capacity, session -> { }, failed);
         }
     }
 

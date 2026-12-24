@@ -91,6 +91,8 @@ public final class WardrobeStorage {
     private final java.util.Set<UnsavedWrites.Key> unsaved = new java.util.HashSet<>();
     // writer thread only: the last write that failed while it may have been committing, per wardrobe
     private final Map<UnsavedWrites.Key, List<RecoveryFile.StoredSlot>> maybeWritten = new java.util.HashMap<>();
+    // writer thread only: slots of the writes refused since the wardrobe was loaded
+    private final Map<UnsavedWrites.Key, java.util.Set<Integer>> refusedSlots = new java.util.HashMap<>();
     // writer thread only: players who left but whose markSaved failed; retried by tick()
     private final java.util.Set<UUID> releasing = new java.util.HashSet<>();
 
@@ -247,6 +249,7 @@ public final class WardrobeStorage {
         }
         known.keySet().removeIf(key -> key.owner().equals(owner));
         maybeWritten.keySet().removeIf(key -> key.owner().equals(owner));
+        refusedSlots.keySet().removeIf(key -> key.owner().equals(owner));
         releasing.add(owner);
         markSaved(owner);
     }
@@ -313,6 +316,7 @@ public final class WardrobeStorage {
                 rows = readRows(c, owner, scope);
                 known.put(new UnsavedWrites.Key(owner, scope), version);
                 maybeWritten.remove(new UnsavedWrites.Key(owner, scope));
+                refusedSlots.remove(new UnsavedWrites.Key(owner, scope));
             }
         } catch (Exception e) {
             plugin.getLogger().log(Level.SEVERE, "Failed to load wardrobe for " + owner + "/" + scope, e);
@@ -349,17 +353,27 @@ public final class WardrobeStorage {
         }
     }
 
-    public enum ClearOutcome { CLEARED, NOT_DAMAGED, FAILED }
+    public enum ClearOutcome { CLEARED, NOT_DAMAGED, BUSY, FAILED }
 
     /** @param file where the damaged data was kept, inside the plugin folder; null unless cleared */
     public record Cleared(ClearOutcome outcome, String file) {
     }
 
     /**
-     * Empty a slot whose stored set can't be decoded, after copying what is there to a file. The caller has
-     * dropped any live copy and made sure no other server has the wardrobe open. Writer thread.
+     * Empty a slot whose stored set can't be decoded, after copying what is there to a file. BUSY when a change
+     * to the wardrobe isn't saved yet or another server has it open. The caller has dropped any live copy.
+     * Writer thread.
      */
     public Cleared clearDamaged(UUID owner, String scope, int idx) {
+        try {
+            if (unsaved.contains(new UnsavedWrites.Key(owner, scope))
+                    || !handoff.awaitSaved(owner, Duration.ZERO).ready()) {
+                return new Cleared(ClearOutcome.BUSY, null);
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.SEVERE, "Could not check where the wardrobe of " + owner + " is in use", e);
+            return new Cleared(ClearOutcome.FAILED, null);
+        }
         String name = "damaged/" + owner + "_" + scope.replaceAll("[^A-Za-z0-9-]", "_") + "_slot" + (idx + 1) + "_"
                 + System.currentTimeMillis() + ".txt";
         try {
@@ -563,8 +577,10 @@ public final class WardrobeStorage {
     }
 
     private void hold(UnsavedWrites.Key key, List<RecoveryFile.StoredSlot> slots) {
+        java.util.Set<Integer> touched = refusedSlots.computeIfAbsent(key, k -> new java.util.HashSet<>());
+        slots.forEach(slot -> touched.add(slot.idx()));
         try {
-            recovery.hold(key.owner(), key.scope(), withoutStored(key.owner(), key.scope(), slots),
+            recovery.hold(key.owner(), key.scope(), withoutStored(key.owner(), key.scope(), slots, touched),
                     RecoveryFile.Reason.CONFLICT, known.getOrDefault(key, -1L), System.currentTimeMillis());
         } catch (IOException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not write " + RecoveryFile.NAME + ". This gear is in memory only: "
@@ -572,45 +588,58 @@ public final class WardrobeStorage {
         }
     }
 
-    // a refused change holds the slot's whole contents: leave out the pieces the table has in that slot
-    // anyway, or handing the rest back would copy them
-    private List<RecoveryFile.StoredSlot> withoutStored(UUID owner, String scope, List<RecoveryFile.StoredSlot> slots) {
+    // A refused change holds the whole contents of its slots: leave out the pieces the table has anyway, or
+    // handing the rest back would copy them. A piece may have moved between slots, so every slot the refused
+    // changes touched counts, but no other: the same plain armor in an untouched slot is a different piece.
+    private List<RecoveryFile.StoredSlot> withoutStored(UUID owner, String scope, List<RecoveryFile.StoredSlot> slots,
+                                                        java.util.Set<Integer> touched) {
         if (slots.stream().allMatch(slot -> slot.armor().isBlank())) {
             return slots;
         }
-        List<RecoveryFile.StoredSlot> rows;
+        List<String> there = new ArrayList<>();
         try (Connection c = database.dataSource().getConnection()) {
-            rows = readRows(c, owner, scope);
+            for (RecoveryFile.StoredSlot row : readRows(c, owner, scope)) {
+                if (touched.contains(row.idx()) && row.armor() != null && !row.armor().isBlank()) {
+                    there.add(row.armor());
+                }
+            }
         } catch (SQLException e) {
             plugin.getLogger().log(Level.WARNING, "Could not compare the held gear of " + owner + "/" + scope
                     + " with the database; check it for pieces the wardrobe still has.", e);
             return slots;
         }
-        List<RecoveryFile.StoredSlot> out = new ArrayList<>();
+        List<String> armor = new ArrayList<>();
         for (RecoveryFile.StoredSlot slot : slots) {
-            String armor = slot.armor();
-            for (RecoveryFile.StoredSlot row : rows) {
-                if (row.idx() == slot.idx()) {
-                    armor = withoutPieces(armor, row.armor());
-                }
-            }
-            out.add(new RecoveryFile.StoredSlot(slot.idx(), armor, slot.firstWorn(), slot.active(), slot.name()));
+            armor.add(there.remove(slot.armor()) ? "" : slot.armor());
+        }
+        List<ItemStack> pieces = new ArrayList<>();
+        there.forEach(row -> pieces.addAll(pieces(row)));
+        List<RecoveryFile.StoredSlot> out = new ArrayList<>();
+        for (int i = 0; i < slots.size(); i++) {
+            RecoveryFile.StoredSlot slot = slots.get(i);
+            out.add(new RecoveryFile.StoredSlot(slot.idx(), withoutPieces(armor.get(i), pieces), slot.firstWorn(),
+                    slot.active(), slot.name()));
         }
         return out;
     }
 
-    private static String withoutPieces(String armor, String stored) {
-        if (armor.isBlank() || stored == null || stored.isBlank()) {
-            return armor;
+    private static List<ItemStack> pieces(String armor) {
+        try {
+            return java.util.Arrays.stream(ItemCodec.decode(armor)).filter(java.util.Objects::nonNull).toList();
+        } catch (RuntimeException damaged) {
+            return List.of();
         }
-        if (armor.equals(stored)) {
-            return "";
+    }
+
+    // each piece in {@code there} accounts for one piece only
+    private static String withoutPieces(String armor, List<ItemStack> there) {
+        if (armor.isBlank() || there.isEmpty()) {
+            return armor;
         }
         try {
             ItemStack[] pieces = ItemCodec.decode(armor);
-            ItemStack[] there = ItemCodec.decode(stored);
             for (int i = 0; i < pieces.length; i++) {
-                if (pieces[i] != null && pieces[i].equals(there[i])) {
+                if (pieces[i] != null && there.remove(pieces[i])) {
                     pieces[i] = null;
                 }
             }
@@ -651,7 +680,9 @@ public final class WardrobeStorage {
                 }
             }
             recovery.resolve(entry, refused == null ? List.of()
-                    : withoutStored(entry.owner(), entry.scope(), entry.slots()), refused, System.currentTimeMillis());
+                    : withoutStored(entry.owner(), entry.scope(), entry.slots(),
+                            entry.slots().stream().map(RecoveryFile.StoredSlot::idx)
+                                    .collect(java.util.stream.Collectors.toSet())), refused, System.currentTimeMillis());
             if (refused == null) {
                 plugin.getLogger().info("Stored the wardrobe changes of " + who + " that the last run could not save.");
             } else {
@@ -952,8 +983,8 @@ public final class WardrobeStorage {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            writeRecovery();                     // also drops what was still queued at an earlier write
             if (!writes.isEmpty()) {
-                writeRecovery();
                 plugin.getLogger().severe("The database did not take every wardrobe change. The rest is kept in "
                         + RecoveryFile.NAME + " for the next start.");
             }

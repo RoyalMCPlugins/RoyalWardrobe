@@ -105,6 +105,7 @@ public final class AdminCommands {
         switch (result.outcome()) {
             case CLEARED -> plugin.messages().sendPlain(sender, "admin.damaged-cleared", values);
             case NOT_DAMAGED -> plugin.messages().sendPlain(sender, "admin.not-damaged", values);
+            case BUSY -> plugin.messages().sendPlain(sender, "admin.wardrobe-busy", values);
             case FAILED -> plugin.messages().sendPlain(sender, "admin.read-failed", values);
         }
     }

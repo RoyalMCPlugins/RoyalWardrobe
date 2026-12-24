@@ -159,6 +159,42 @@ class WardrobeRecoveryTest {
     }
 
     @Test
+    void aSetMovedBetweenSlotsIsNotHeldWhileTheWardrobeStillHasIt() throws Exception {
+        start();
+        row(SCOPE, 0, "MOVED", 0);
+        row(SCOPE, 5, "PLAIN", 0);
+        stop(true);
+        RecoveryFile file = new RecoveryFile(DataFile.of(dir.toFile(), RecoveryFile.NAME));
+        file.load();
+        file.replaceUnsaved(List.of(new RecoveryFile.Unsaved(owner, SCOPE, 0, false, List.of(
+                new RecoveryFile.StoredSlot(0, "", 0, false, null),
+                new RecoveryFile.StoredSlot(1, "MOVED", 0, false, null),
+                // the same armor in a slot this change never touched is another set
+                new RecoveryFile.StoredSlot(2, "PLAIN", 0, false, null)))));
+        start();
+        assertEquals(List.of("PLAIN"), storage.recovery().held().stream().map(RecoveryFile.Held::armor).toList());
+    }
+
+    @Test
+    void aDamagedSlotIsClearedWithACopyButNotWhileAChangeIsUnsaved() throws Exception {
+        start();
+        row(SCOPE, 2, "not armor", 0);
+        assertTrue(storage.load(owner, SCOPE, 3).isCorrupt(2));
+        breakTable();
+        save("unsaved");
+        repairTable();
+        assertEquals(WardrobeStorage.ClearOutcome.BUSY, storage.clearDamaged(owner, SCOPE, 2).outcome());
+        save("unsaved");
+        storage.settled(owner, SCOPE);
+        WardrobeStorage.Cleared cleared = storage.clearDamaged(owner, SCOPE, 2);
+        assertEquals(WardrobeStorage.ClearOutcome.CLEARED, cleared.outcome());
+        assertEquals("not armor", Files.readString(dir.resolve(cleared.file())));
+        assertFalse(storage.load(owner, SCOPE, 3).isCorrupt(2));
+        assertEquals("unsaved", storage.load(owner, SCOPE, 3).name(0));
+        assertEquals(WardrobeStorage.ClearOutcome.NOT_DAMAGED, storage.clearDamaged(owner, SCOPE, 0).outcome());
+    }
+
+    @Test
     void aSaveContinuesFromAnEarlierOneWhoseAnswerWasLost() throws Exception {
         start();
         storage.load(owner, SCOPE, 3);
