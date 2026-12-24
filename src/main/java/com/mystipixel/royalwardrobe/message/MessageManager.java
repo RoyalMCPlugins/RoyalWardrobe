@@ -1,6 +1,7 @@
 package com.mystipixel.royalwardrobe.message;
 
-import com.mystipixel.royalwardrobe.util.BundledYaml;
+import com.mystipixel.royalcommon.config.BadYamlException;
+import com.mystipixel.royalcommon.config.ConfigFile;
 import com.mystipixel.royalwardrobe.util.Text;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
@@ -25,20 +26,21 @@ public final class MessageManager {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([a-z_]+)}");
 
     private final JavaPlugin plugin;
-    private FileConfiguration messages;
+    private final ConfigFile messages;
 
-    public MessageManager(JavaPlugin plugin) {
+    public MessageManager(JavaPlugin plugin) throws BadYamlException {
         this.plugin = plugin;
-        File file = new File(plugin.getDataFolder(), "messages.yml");
-        if (!file.exists()) {
-            plugin.saveResource("messages.yml", false);
-            migrateFromConfig(file);
+        this.messages = ConfigFile.of(plugin, "messages.yml").build();
+        boolean fresh = !messages.file().exists();
+        messages.load();
+        if (fresh) {
+            migrateFromConfig(messages.file());
+            messages.load();
         }
-        reload();
     }
 
-    public void reload() {
-        this.messages = BundledYaml.load(plugin, "messages.yml");
+    public ConfigFile file() {
+        return messages;
     }
 
     // copies a reworded legacy 'messages:' section from config.yml into a fresh messages.yml so it isn't reverted
@@ -70,7 +72,7 @@ public final class MessageManager {
 
     /** The raw text for {@code key}, or "" when neither the server file nor the jar has it. */
     public String get(String key) {
-        String raw = messages.getString(key);
+        String raw = messages.yaml().getString(key);
         return raw == null ? "" : raw;
     }
 
@@ -80,12 +82,16 @@ public final class MessageManager {
     }
 
     public List<String> lines(String key) {
-        return messages.getStringList(key);
+        return messages.yaml().getStringList(key);
     }
 
     /** Send with the prefix. Blank text is skipped, so a message can be silenced by emptying it. */
     public void send(CommandSender target, String key) {
-        String raw = get(key);
+        send(target, key, Map.of());
+    }
+
+    public void send(CommandSender target, String key, Map<String, String> placeholders) {
+        String raw = format(key, placeholders);
         if (!raw.isBlank()) {
             target.sendMessage(Text.of(get("prefix") + raw));
         }

@@ -2,30 +2,26 @@ package com.mystipixel.royalwardrobe.wardrobe;
 
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.io.BukkitObjectInputStream;
-import org.bukkit.util.io.BukkitObjectOutputStream;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.util.Base64;
 
 /**
- * Serializes an {@link ArmorSet}'s four pieces to Base64 and back with Bukkit's object stream, so empty
- * slots and full item NBT round-trip exactly. Base64 text stores the same under SQLite and MySQL.
+ * Serializes an {@link ArmorSet}'s four pieces to text and back, empty slots included. New rows are
+ * {@code v2:} and Base64 of Paper's own item format, which the game upgrades to newer versions. Rows from
+ * before that are Base64 of Bukkit's object stream; they stay readable and change only when written again.
  */
 public final class ItemCodec {
 
     private ItemCodec() {
     }
 
+    private static final String V2 = "v2:";
+
     public static String encode(ItemStack[] pieces) {
-        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-             BukkitObjectOutputStream out = new BukkitObjectOutputStream(bytes)) {
-            out.writeInt(ArmorSet.SIZE);
-            for (int i = 0; i < ArmorSet.SIZE; i++) {
-                out.writeObject(pieces != null && i < pieces.length ? pieces[i] : null);
-            }
-            out.flush();
-            return Base64.getEncoder().encodeToString(bytes.toByteArray());
+        try {
+            return V2 + Base64.getEncoder().encodeToString(
+                    ItemStack.serializeItemsAsBytes(new ArmorSet(pieces).pieces()));
         } catch (Exception e) {
             throw new IllegalStateException("Could not serialize armor set", e);
         }
@@ -34,6 +30,13 @@ public final class ItemCodec {
     public static ItemStack[] decode(String base64) {
         ItemStack[] pieces = new ItemStack[ArmorSet.SIZE];
         if (base64 == null || base64.isBlank()) {
+            return pieces;
+        }
+        if (base64.startsWith(V2)) {
+            ItemStack[] read = ItemStack.deserializeItemsFromBytes(Base64.getDecoder().decode(base64.substring(V2.length())));
+            for (int i = 0; i < Math.min(ArmorSet.SIZE, read.length); i++) {
+                pieces[i] = read[i] == null || read[i].isEmpty() ? null : read[i];
+            }
             return pieces;
         }
         byte[] data = Base64.getDecoder().decode(base64);

@@ -57,6 +57,9 @@ public final class WardrobeMenuListener implements Listener {
         // shift / collect / hotbar-swap could move items across the boundary; shift-click deposits one piece instead
         boolean shift = click == ClickType.SHIFT_LEFT || click == ClickType.SHIFT_RIGHT;
         if (shift) {
+            if (event.isCancelled()) {
+                return;                          // another plugin protects this item: leave it where it is
+            }
             event.setCancelled(true);
             ItemStack item = event.getCurrentItem();
             if (item != null && plugin.menu().tryDeposit(player, holder, item)) {

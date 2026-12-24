@@ -34,6 +34,24 @@ worn in, so anything the game lets you wear there counts, custom wearables inclu
 If the wardrobe can't be read (the database is down, say), it stays shut rather than opening empty:
 storing into a slot that only looks free would overwrite the set that is really there.
 
+### When the database goes away
+
+A change the database would not take is retried, and the wardrobe stays locked until it is through.
+Meanwhile it is kept in `plugins/RoyalWardrobe/unsaved-wardrobes.yml`, so stopping the server doesn't lose
+it: the next start stores it, provided the player's own inventory was saved along with it. Gear that can't
+be put back safely (the inventory save isn't confirmed, or the wardrobe changed since) is held in that file
+for an admin. The file disappears once there is nothing left in it.
+
+The plugin does not start when `config.yml`, `messages.yml`, `gui/wardrobe.yml` or that file has a YAML
+error; the console names the file and line.
+
+### RoyalSkyblock co-ops
+
+When a member leaves a co-op, the sets saved on that profile follow the rest of their things: into the
+wardrobe of the profile they are paid out to, or, with forfeit rules, to whoever claims them. Unclaimed ones
+are deleted when the claim runs out, as are the owner's when a profile is deleted. Moved sets take the next
+free slots, past the player's limit if need be; gear in locked slots can always be taken out.
+
 ---
 
 ## Commands

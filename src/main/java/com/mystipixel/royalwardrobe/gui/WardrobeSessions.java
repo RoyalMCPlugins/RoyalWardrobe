@@ -2,6 +2,7 @@ package com.mystipixel.royalwardrobe.gui;
 
 import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
 import com.mystipixel.royalwardrobe.storage.FailedWrites;
+import com.mystipixel.royalwardrobe.storage.RecoveryFile;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeData;
 import org.bukkit.entity.Player;
@@ -17,7 +18,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.logging.Level;
 
 /**
  * The one live copy of each online player's wardrobe. Every path (menu, commands, rename) must use it:
@@ -191,6 +191,68 @@ public final class WardrobeSessions implements Listener {
         loading.clear();
     }
 
+    /** Forget a player's live wardrobe and any load on its way, closing the menu first. */
+    public void drop(UUID owner) {
+        Session session = live.remove(owner);
+        Player player = plugin.getServer().getPlayer(owner);
+        if (session != null && player != null) {
+            closeMenuFor(player, session.data());
+        }
+        PendingLoad pending = loading.remove(owner);
+        if (pending != null) {
+            pending.cancelled = true;
+        }
+    }
+
+    /** The live copy belongs to the profile the player just left. */
+    public void profileSwitched(Player player) {
+        Session session = live.get(player.getUniqueId());
+        if (session != null && !session.scope().equals(plugin.scopes().scopeFor(player))) {
+            drop(player.getUniqueId());
+        }
+    }
+
+    /** Remember to move (or delete) a whole wardrobe because its profile changed hands, and start on it. */
+    public void move(RecoveryFile.Move move) {
+        plugin.storage().addMove(move);
+        runMoves();
+    }
+
+    /**
+     * Try the outstanding moves. The live copies go first, in the same tick the moves are queued: a copy
+     * loaded before a move would have its next save refused.
+     */
+    public void runMoves() {
+        java.util.List<RecoveryFile.Move> moves = plugin.storage().moves();
+        if (moves.isEmpty()) {
+            return;
+        }
+        for (RecoveryFile.Move move : moves) {
+            dropScope(move.fromOwner(), move.fromScope());
+            if (move.toOwner() != null) {
+                dropScope(move.toOwner(), move.toScope());
+            }
+        }
+        plugin.storage().submit(() -> plugin.storage().runMoves(moves, (move, sets) -> {
+            if (sets > 0 && move.toOwner() != null && plugin.isEnabled()) {
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    Player player = plugin.getServer().getPlayer(move.toOwner());
+                    if (player != null) {
+                        plugin.menu().notifyMoved(player, sets);
+                    }
+                });
+            }
+        }));
+    }
+
+    private void dropScope(UUID owner, String scope) {
+        Session session = live.get(owner);
+        PendingLoad pending = loading.get(owner);
+        if ((session != null && session.scope().equals(scope)) || (pending != null && pending.scope.equals(scope))) {
+            drop(owner);
+        }
+    }
+
     private static void closeMenuFor(Player player, WardrobeData data) {
         if (player.getOpenInventory().getTopInventory().getHolder() instanceof WardrobeHolder holder
                 && holder.data() == data) {
@@ -227,8 +289,7 @@ public final class WardrobeSessions implements Listener {
 
     private void retry(FailedWrites.Key key) {
         FailedWrites.Retry retry = failedWrites.retry(key);
-        plugin.storage().submit(() -> {
-            WardrobeStorage.SaveResult result = plugin.storage().saveAll(key.owner(), key.scope(), retry.writes());
+        plugin.storage().save(key.owner(), key.scope(), retry.writes(), WardrobeStorage.Change.RETRY, result -> {
             if (!plugin.isEnabled()) {
                 return;
             }
@@ -251,6 +312,9 @@ public final class WardrobeSessions implements Listener {
                     failedWrites.retryFailed(retry);
                 }
                 if (failedWrites.isPending(key)) {
+                    if (plugin.storage().needsPlayerSave(key.owner(), key.scope())) {
+                        plugin.menu().savePlayerSoon(key.owner());   // the last one failed or left the cursor out
+                    }
                     scheduleRetry(key);
                     return;
                 }
@@ -300,18 +364,14 @@ public final class WardrobeSessions implements Listener {
         for (FailedWrites.Key key : failedWrites.keys()) {
             owners.add(key.owner());
             FailedWrites.Retry retry = failedWrites.retry(key);
-            plugin.storage().submit(() -> {
-                WardrobeStorage.SaveResult result = plugin.storage().saveAll(key.owner(), key.scope(), retry.writes());
-                if (result == WardrobeStorage.SaveResult.FAILED) {
-                    plugin.getLogger().log(Level.SEVERE, "Wardrobe " + key.owner() + "/" + key.scope()
-                            + " was never saved: the table is behind the player's gear for slots "
-                            + retry.writes().stream().map(w -> String.valueOf(w.idx() + 1)).toList() + ".");
-                } else {
+            plugin.storage().save(key.owner(), key.scope(), retry.writes(), WardrobeStorage.Change.RETRY, result -> {
+                if (result != WardrobeStorage.SaveResult.FAILED) {
                     plugin.storage().settled(key.owner(), key.scope());
                 }
             });
         }
         for (Player player : plugin.getServer().getOnlinePlayers()) {
+            plugin.menu().saveLeavingPlayer(player);
             owners.add(player.getUniqueId());
         }
         // behind every flush: storage keeps back any owner with a write that still failed
@@ -332,6 +392,7 @@ public final class WardrobeSessions implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
+        plugin.menu().saveLeavingPlayer(event.getPlayer());
         live.remove(id);
         PendingLoad pending = loading.remove(id);
         if (pending != null) {
