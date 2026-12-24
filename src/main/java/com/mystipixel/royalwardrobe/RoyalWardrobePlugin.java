@@ -24,6 +24,7 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
 
     private WardrobeStorage storage;
     private ScopeResolver scopes;
+    private com.mystipixel.royalwardrobe.scope.ScopeLatch scopeLatch;
     private WardrobeMenu menu;
     private WardrobeSessions sessions;
     private com.mystipixel.royalwardrobe.gui.TextInput textInput;
@@ -100,8 +101,12 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
 
     /** Re-read wardrobe.scope-placeholder. Open wardrobes must be closed first: their scope may change. */
     public void reloadScopes() {
+        if (scopeLatch == null) {
+            scopeLatch = new com.mystipixel.royalwardrobe.scope.ScopeLatch(
+                    getDataFolder().toPath().resolve("per-profile-scope.txt"), getLogger());
+        }
         this.scopes = new ScopeResolver(getConfig().getString("wardrobe.scope-placeholder", "%royalskyblock_profile_id%"),
-                scopes);   // keep per-profile mode latched across a reload with the same placeholder
+                scopes, scopeLatch, getLogger());   // keep per-profile mode latched across reloads and restarts
     }
 
     public ScopeResolver scopes() {

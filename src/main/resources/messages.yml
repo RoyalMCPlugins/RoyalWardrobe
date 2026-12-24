@@ -15,7 +15,11 @@ slot-locked: "&cThat wardrobe slot is locked. Unlock more with a rank or perk."
 inventory-full: "&cMake room in your inventory first."
 # Per-profile wardrobes only: the player has no active profile right now.
 no-profile: "&cJoin or create a profile before using your wardrobe."
+# Wardrobes are per profile on this server, but the profile plugin's placeholder isn't available right now.
+wardrobe-unavailable: "&cThe wardrobe is unavailable right now. Tell an admin if this lasts."
 slot-corrupt: "&cThat wardrobe slot is damaged and can't be used — tell an admin."
+# Worn armor with Curse of Binding can't be taken off, so the wardrobe won't swap it.
+bound-armor: "&cYou're wearing armor with Curse of Binding, so it can't be swapped."
 
 renamed: "&aSetup renamed."
 nothing-to-rename: "&cStore a setup there first, then name it."

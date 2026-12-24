@@ -53,6 +53,16 @@ class MenuLayoutTest {
         }
     }
 
+    @Test
+    void buttonsMayUseColumnsPastTheGridButNotItsGearSlots() {
+        assertTrue(WardrobeMenu.inGrid(0, 7), "helmet of set 1");
+        assertTrue(WardrobeMenu.inGrid(4 * 9 + 6, 7), "dye of set 7");
+        assertTrue(!WardrobeMenu.inGrid(8, 7), "column 9, row 1, past 7 columns");
+        assertTrue(!WardrobeMenu.inGrid(4 * 9 + 7, 7), "column 8 of the dye row");
+        assertTrue(!WardrobeMenu.inGrid(5 * 9, 9), "bottom row");
+        assertTrue(WardrobeMenu.inGrid(8, 9), "a full-width grid has no spare columns");
+    }
+
     private static YamlConfiguration load() throws IOException {
         try (InputStream in = MenuLayoutTest.class.getClassLoader().getResourceAsStream("gui/wardrobe.yml")) {
             assertNotNull(in, "gui/wardrobe.yml is not bundled");

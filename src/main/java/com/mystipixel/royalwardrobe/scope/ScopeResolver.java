@@ -11,7 +11,7 @@ import java.util.Locale;
  *
  * <p>In per-profile mode an unresolved placeholder yields {@code null}, never {@link #GLOBAL}: the global
  * wardrobe is shared by every profile, so falling back to it would move gear between profiles. Per-profile
- * mode stays latched once the expansion has been seen, until a restart.
+ * mode stays latched once the expansion has been seen, across restarts (see {@link ScopeLatch}).
  */
 public final class ScopeResolver {
 
@@ -20,18 +20,21 @@ public final class ScopeResolver {
     private final boolean placeholderApi;
     private final String placeholder;
     private final String expansion;
+    private final ScopeLatch latch;
     private boolean seenExpansion;
+    private boolean warnedMissing;
+    private final java.util.logging.Logger logger;
 
-    public ScopeResolver(String placeholder) {
-        this(placeholder, null);
-    }
-
-    /** As above, keeping {@code previous}'s per-profile latch when the placeholder is unchanged (a reload). */
-    public ScopeResolver(String placeholder, ScopeResolver previous) {
+    /** {@code latch} keeps per-profile mode across restarts; null keeps it in memory only. */
+    public ScopeResolver(String placeholder, ScopeResolver previous, ScopeLatch latch, java.util.logging.Logger logger) {
         this.placeholder = placeholder == null ? "" : placeholder.trim();
         this.expansion = expansionOf(this.placeholder);
         this.placeholderApi = Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI");
-        this.seenExpansion = previous != null && previous.seenExpansion && previous.placeholder.equals(this.placeholder);
+        this.latch = latch;
+        this.logger = logger;
+        // a reload with the same placeholder keeps the latch; so does a restart, through the file
+        this.seenExpansion = (previous != null && previous.seenExpansion && previous.placeholder.equals(this.placeholder))
+                || (expansion != null && latch != null && latch.seen(this.placeholder));
     }
 
     /** The scope for {@code player}'s wardrobe, or {@code null} if per-profile and no profile resolves. */
@@ -40,8 +43,16 @@ public final class ScopeResolver {
             return GLOBAL;
         }
         if (!registered()) {
-            return null;   // per-profile, but the expansion went away: refuse rather than share
+            // per-profile, but the expansion went away or never loaded this boot: refuse rather than share
+            if (!warnedMissing) {
+                warnedMissing = true;
+                logger.warning("Wardrobes are per profile (" + placeholder + "), but that"
+                        + " placeholder isn't available, so wardrobes stay closed until it is. Blank"
+                        + " wardrobe.scope-placeholder in config.yml to use one wardrobe per player instead.");
+            }
+            return null;
         }
+        warnedMissing = false;
         String resolved = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, placeholder);
         if (resolved != null) {
             resolved = resolved.trim();
@@ -58,8 +69,17 @@ public final class ScopeResolver {
      * register after plugins load, and latched once the expansion has been seen.
      */
     public boolean perProfile() {
-        seenExpansion = perProfile(registered(), seenExpansion);
+        boolean registered = registered();
+        seenExpansion = perProfile(registered, seenExpansion);
+        if (registered && latch != null) {
+            latch.remember(placeholder);
+        }
         return seenExpansion;
+    }
+
+    /** Per-profile, but the placeholder's expansion isn't registered: wardrobes stay closed until it is. */
+    public boolean waitingForExpansion() {
+        return perProfile() && !registered();
     }
 
     static boolean perProfile(boolean registeredNow, boolean seenBefore) {
