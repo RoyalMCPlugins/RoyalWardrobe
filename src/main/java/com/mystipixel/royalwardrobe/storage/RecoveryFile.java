@@ -10,7 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Predicate;
 
 /**
  * {@code unsaved-wardrobes.yml}: what must outlive a stop while the database is unreachable.
@@ -18,7 +17,7 @@ import java.util.function.Predicate;
  * <ul>
  *   <li>{@code unsaved}: slot changes the table never got. Written into it at the next start.</li>
  *   <li>{@code held}: gear that can't be put back automatically. An admin decides, with {@code /wardrobe failed}.</li>
- *   <li>{@code moves}: whole wardrobes to move or delete because a profile changed hands.</li>
+ *   <li>{@code moves}: whole wardrobes to move or delete, noted by an older version. Done at the next start.</li>
  * </ul>
  *
  * The file exists only while there is something in it. Thread-safe.
@@ -191,10 +190,7 @@ public final class RecoveryFile {
         return List.copyOf(moves);
     }
 
-    synchronized boolean hasMoves(Predicate<Move> matching) {
-        return moves.stream().anyMatch(matching);
-    }
-
+    // for tests: nothing adds one any more
     synchronized void addMove(Move move) throws IOException {
         if (!moves.contains(move)) {
             moves.add(move);

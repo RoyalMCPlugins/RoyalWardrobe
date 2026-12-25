@@ -17,6 +17,8 @@ inventory-full: "&cMake room in your inventory first."
 no-profile: "&cJoin or create a profile before using your wardrobe."
 # Wardrobes are per profile on this server, but the profile plugin isn't available right now.
 wardrobe-unavailable: "&cThe wardrobe is unavailable right now. Tell an admin if this lasts."
+# RoyalSkyblock only: the player's sets are being moved to a profile, which takes a moment.
+wardrobe-moving: "&eYour wardrobe is being moved to your profile. Try again in a moment."
 slot-corrupt: "&cThat wardrobe slot is damaged and can't be used — tell an admin."
 # Worn armor with Curse of Binding can't be taken off, so the wardrobe won't swap it.
 bound-armor: "&cYou're wearing armor with Curse of Binding, so it can't be swapped."
@@ -42,6 +44,11 @@ save-recovered: "&aYour wardrobe has been saved and can be used again."
 
 # RoyalSkyblock only: sets saved on a co-op profile the player left (or claimed) are now in this wardrobe.
 sets-moved: "&aSaved sets moved into this profile's wardrobe: &f{sets}&a."
+
+# RoyalSkyblock only: sets from before the server had profiles.
+old-sets-moved: "&aYour saved sets from before profiles are now in the wardrobe of your oldest profile."
+# The player owns no profile they can go to. Shown at every join and switch until they do.
+old-sets-wait: "&eYour saved sets from before profiles are safe. You get them once you have your own profile that isn't Ironman."
 
 # Shown when the wardrobe can't be read (database down, for instance).
 load-failed: "&cYour wardrobe couldn't be loaded right now. Try again shortly."
@@ -82,6 +89,25 @@ admin:
   which-profile: "&e{player} has several wardrobes. Add a profile: &f{profiles}"
   read-failed: "&cThat didn't work. See the console."
   wardrobe-busy: "&c{player}'s wardrobe is in use on another server or still being saved. Try again later."
+  usage-old-data: "&cUsage: /{label} old-data [move <player>]"
+  usage-hand-back: "&cUsage: /{label} hand-back <player> <profile>"
+  # /{label} old-data: sets from before RoyalSkyblock, or from a time without it.
+  old-data-none: "&aNobody has saved sets without a profile."
+  old-data-header: "&6&lSaved sets without a profile &7— /{label} old-data move <player> puts them on their oldest profile that isn't Ironman"
+  old-data-line: "&e{player} &7{uuid}"
+  old-data-more: "&7Only the first {count} are shown."
+  old-data-moved: "&a{player}'s saved sets are now on their oldest profile that isn't Ironman."
+  no-profile-for-it: "&e{player} has no profile of their own that isn't Ironman, so the sets stay where they are."
+  nothing-there: "&e{player} has no saved sets there."
+  needs-skyblock: "&cRoyalSkyblock has to be running for that."
+  # /{label} skyblock-removed: only once RoyalSkyblock is off the server for good.
+  skyblock-removed: "&eOnly for a server that removed RoyalSkyblock for good. From the next start every player has one wardrobe, in all Royal plugins. Sets saved on profiles stay stored; /{label} hand-back gives them back. Islands and the other profiles' inventories can't be reached without RoyalSkyblock. If that is what you want: &f/{label} skyblock-removed confirm"
+  skyblock-still-here: "&cRoyalSkyblock is still on this server. Remove it and restart first."
+  skyblock-removed-confirmed: "&aNoted. Restart the server, then every player has one wardrobe. Give sets back with /{label} hand-back <player> <profile>."
+  # /{label} hand-back
+  hand-back-which: "&e{player} has sets on these profiles: &f{profiles}"
+  handed-back: "&a{player} has the sets of that profile in their wardrobe now."
+  not-removed: "&cThat only works after RoyalSkyblock was removed for good, see /wardrobe skyblock-removed."
   damaged-cleared: "&aSlot {slot} of {player} is empty again. Its data is kept in &f{file}&a."
   not-damaged: "&eSlot {slot} of {player} isn't damaged, so nothing was changed."
   # /{label} failed: gear from changes that could not be saved and may or may not still be with the player.

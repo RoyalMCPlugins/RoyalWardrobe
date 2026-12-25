@@ -2,7 +2,6 @@ package com.mystipixel.royalwardrobe.gui;
 
 import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
 import com.mystipixel.royalwardrobe.storage.FailedWrites;
-import com.mystipixel.royalwardrobe.storage.RecoveryFile;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeData;
 import org.bukkit.entity.Player;
@@ -125,7 +124,7 @@ public final class WardrobeSessions implements Listener {
         if (!plugin.isEnabled()) {
             return;
         }
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
+        plugin.main().execute(() -> {
                 if (loading.get(id) != pending) {
                     return;                      // superseded by a quit, a reload or another scope
                 }
@@ -220,48 +219,16 @@ public final class WardrobeSessions implements Listener {
         }
     }
 
-    /** The live copy belongs to the profile the player just left. */
-    public void profileSwitched(Player player) {
-        Session session = live.get(player.getUniqueId());
-        if (session != null && !session.scope().equals(plugin.scopes().scopeFor(player))) {
-            drop(player.getUniqueId());
+    /** The player uses this scope now: a live copy of another one belongs to the profile they left. */
+    public void nowOn(UUID owner, String scope) {
+        Session session = live.get(owner);
+        if (session != null && !session.scope().equals(scope)) {
+            drop(owner);
         }
     }
 
-    /** Remember to move (or delete) a whole wardrobe because its profile changed hands, and start on it. */
-    public void move(RecoveryFile.Move move) {
-        plugin.storage().addMove(move);
-        runMoves();
-    }
-
-    /**
-     * Try the outstanding moves. The live copies go first, in the same tick the moves are queued: a copy
-     * loaded before a move would have its next save refused.
-     */
-    public void runMoves() {
-        java.util.List<RecoveryFile.Move> moves = plugin.storage().moves();
-        if (moves.isEmpty()) {
-            return;
-        }
-        for (RecoveryFile.Move move : moves) {
-            dropScope(move.fromOwner(), move.fromScope());
-            if (move.toOwner() != null) {
-                dropScope(move.toOwner(), move.toScope());
-            }
-        }
-        plugin.storage().submit(() -> plugin.storage().runMoves(moves, (move, sets) -> {
-            if (sets > 0 && move.toOwner() != null && plugin.isEnabled()) {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    Player player = plugin.getServer().getPlayer(move.toOwner());
-                    if (player != null) {
-                        plugin.menu().notifyMoved(player, sets);
-                    }
-                });
-            }
-        }));
-    }
-
-    private void dropScope(UUID owner, String scope) {
+    /** Forget this one wardrobe: its rows are about to be moved. Every change to it is queued already. */
+    public void dropScope(UUID owner, String scope) {
         Session session = live.get(owner);
         PendingLoad pending = loading.get(owner);
         if ((session != null && session.scope().equals(scope)) || (pending != null && pending.scope.equals(scope))) {
@@ -309,7 +276,7 @@ public final class WardrobeSessions implements Listener {
             if (!plugin.isEnabled()) {
                 return;
             }
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            plugin.main().execute(() -> {
                 retrying.remove(key);
                 if (result == WardrobeStorage.SaveResult.CONFLICT) {
                     // another server owns newer data now; storage logged the refused slots

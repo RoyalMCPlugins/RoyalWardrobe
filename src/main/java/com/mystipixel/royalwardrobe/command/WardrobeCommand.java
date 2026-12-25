@@ -111,7 +111,9 @@ public final class WardrobeCommand implements CommandExecutor, TabCompleter {
                 }
             }
             if (sender.hasPermission("royalwardrobe.admin")) {
-                for (String sub : List.of("reload", "view", "failed", "clear-damaged")) {
+                List<String> subs = new ArrayList<>(AdminCommands.NAMES);
+                subs.add("reload");
+                for (String sub : subs) {
                     if (sub.startsWith(prefix)) {
                         out.add(sub);
                     }

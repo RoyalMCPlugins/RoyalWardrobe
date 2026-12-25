@@ -1,5 +1,10 @@
 package com.mystipixel.royalwardrobe.storage;
 
+import com.mystipixel.royalcommon.profile.ProfileKey;
+import com.mystipixel.royalcommon.profile.ProfileScope;
+import com.mystipixel.royalcommon.profile.Skyblock;
+import com.mystipixel.royalcommon.profile.testing.PretendSkyblock;
+import com.mystipixel.royalcommon.storage.MainThread;
 import com.mystipixel.royalwardrobe.wardrobe.ArmorSet;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeData;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -13,13 +18,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -154,6 +163,119 @@ class SharedWardrobeStorageTest {
              var rs = st.executeQuery("SELECT version FROM wardrobe_schema_version")) {
             assertTrue(rs.next());
             assertEquals(WardrobeStorage.SCHEMA_VERSION, rs.getInt(1));
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RW_TEST_MYSQL_PORT", matches = "[0-9]+")
+    void onMySqlServersMovingAtOnceKeepEverySetOnce() throws Exception {
+        String database = freshDatabase();
+        WardrobeStorage a = mysql("a", database);
+        WardrobeStorage b = mysql("b", database);
+        ProfileKey one = ProfileKey.of(UUID.randomUUID(), UUID.randomUUID());
+        ProfileKey two = ProfileKey.of(UUID.randomUUID(), UUID.randomUUID());
+        try (Connection c = DriverManager.getConnection(mysqlUrl(database), user(), password())) {
+            List<String> sets = new ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                sets.add("SET" + i);
+                try (PreparedStatement st = c.prepareStatement(
+                        "INSERT INTO wardrobe_sets (owner, scope, idx, armor, active) VALUES (?, ?, ?, ?, 0)")) {
+                    st.setString(1, one.player().toString());
+                    st.setString(2, one.scope());
+                    st.setInt(3, i);
+                    st.setString(4, "SET" + i);
+                    st.executeUpdate();
+                }
+            }
+            a.load(one.player(), one.scope(), 3);
+            List<CompletableFuture<Void>> running = new ArrayList<>();
+            for (WardrobeStorage server : List.of(a, b)) {
+                running.add(CompletableFuture.runAsync(() -> {
+                    for (int i = 0; i < 20; i++) {
+                        move(server, one, two);
+                        move(server, two, one);
+                    }
+                }));
+            }
+            for (CompletableFuture<Void> f : running) {
+                f.get(60, TimeUnit.SECONDS);
+            }
+            move(b, two, one);
+            List<String> stored = new ArrayList<>();
+            try (Statement st = c.createStatement(); var rs = st.executeQuery(
+                    "SELECT armor, scope FROM wardrobe_sets ORDER BY armor")) {
+                while (rs.next()) {
+                    stored.add(rs.getString(1));
+                    assertEquals(one.scope(), rs.getString(2));
+                }
+            }
+            assertEquals(sets, stored);
+        }
+        assertEquals(WardrobeStorage.SaveResult.CONFLICT, a.saveAll(one.player(), one.scope(), named(0, "stale")));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RW_TEST_MYSQL_PORT", matches = "[0-9]+")
+    void onMySqlStaffMoveOldSetsAndHandThemBack() throws Exception {
+        String database = freshDatabase();
+        WardrobeStorage a = mysql("a", database);
+        UUID owner = UUID.randomUUID();
+        try (Connection c = DriverManager.getConnection(mysqlUrl(database), user(), password());
+             Statement st = c.createStatement()) {
+            st.executeUpdate("INSERT INTO wardrobe_sets (owner, scope, idx, armor, active) VALUES ('" + owner + "', '"
+                    + WardrobeStorage.PER_PLAYER + "', 4, 'SET', 0)");
+            PretendSkyblock skyblock = new PretendSkyblock();
+            UUID solo = skyblock.create(owner, "solo");
+            ProfileScope with = scope(a, skyblock);
+            assertEquals(ProfileScope.Outcome.MOVED, with.moveOldData(owner).get(20, TimeUnit.SECONDS));
+            assertEquals(solo + " 4", place(st));
+            skyblock.join(owner, solo);
+            for (int i = 0; i < 500 && !with.now(owner).ready(); i++) {
+                Thread.sleep(10);
+            }
+            assertTrue(with.now(owner).ready());
+            with.stop();
+            a.shutdown(true);
+
+            WardrobeStorage again = mysql("a", database);
+            ProfileScope without = scope(again, new PretendSkyblock(Skyblock.State.ABSENT));
+            assertFalse(without.now(owner).ready());
+            assertTrue(without.confirmRemoval("Admin"));
+            without.stop();
+            without = scope(again, new PretendSkyblock(Skyblock.State.ABSENT));
+            assertEquals(ProfileScope.Outcome.MOVED, without.handBack(owner, solo).get(20, TimeUnit.SECONDS));
+            assertEquals(WardrobeStorage.PER_PLAYER + " 4", place(st));
+
+            // staff are refused while another server still has it open
+            WardrobeStorage b = mysql("b", database);
+            b.load(owner, "elsewhere", 3);
+            assertTrue(again.openElsewhere(owner));
+            b.release(owner);
+            assertFalse(again.openElsewhere(owner));
+        }
+    }
+
+    private static void move(WardrobeStorage server, ProfileKey from, ProfileKey to) {
+        try {
+            server.move(from, to);
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private ProfileScope scope(WardrobeStorage storage, PretendSkyblock skyblock) throws Exception {
+        ProfileScope scope = storage.profileRows(ProfileScope.builder(dir.resolve("a").toFile(), Logger.getLogger("t")))
+                .skyblock(skyblock).mainThread(MainThread.direct()).build();
+        scope.start();
+        return scope;
+    }
+
+    private static String place(Statement st) throws Exception {
+        try (var rs = st.executeQuery("SELECT scope, idx FROM wardrobe_sets")) {
+            assertTrue(rs.next());
+            String place = rs.getString(1) + " " + rs.getInt(2);
+            assertFalse(rs.next());
+            return place;
         }
     }
 

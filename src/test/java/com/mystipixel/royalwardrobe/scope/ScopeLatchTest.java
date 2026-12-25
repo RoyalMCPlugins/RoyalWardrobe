@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ScopeLatchTest {
 
     private static final Logger LOG = Logger.getLogger("test");
-    private static final String PLACEHOLDER = "%royalskyblock_profile_id%";
+    private static final String PLACEHOLDER = "%myprofiles_current%";
 
     @TempDir
     Path dir;
@@ -26,7 +26,7 @@ class ScopeLatchTest {
         first.remember(PLACEHOLDER);
         assertTrue(first.seen(PLACEHOLDER));
 
-        // next boot, RoyalSkyblock failed to load: the shared wardrobe must stay closed
+        // next boot, the profile plugin failed to load: the shared wardrobe must stay closed
         assertTrue(new ScopeLatch(file, LOG).seen(PLACEHOLDER));
     }
 
@@ -46,5 +46,15 @@ class ScopeLatchTest {
         ScopeLatch latch = new ScopeLatch(blocker.resolve("per-profile-scope.txt"), LOG);
         latch.remember(PLACEHOLDER);
         assertTrue(latch.seen(PLACEHOLDER), "still latched in memory for this run");
+    }
+
+    @Test
+    void theMarkOfAnOlderVersionIsStillUnderstood() throws Exception {
+        Path file = dir.resolve("per-profile-scope.txt");
+        assertFalse(new ScopeLatch(file, LOG).seenSkyblock());
+        Files.writeString(file, "%RoyalSkyblock_profile_id%\n");
+        assertTrue(new ScopeLatch(file, LOG).seenSkyblock());
+        new ScopeLatch(file, LOG).remember(PLACEHOLDER);
+        assertFalse(new ScopeLatch(file, LOG).seenSkyblock());
     }
 }

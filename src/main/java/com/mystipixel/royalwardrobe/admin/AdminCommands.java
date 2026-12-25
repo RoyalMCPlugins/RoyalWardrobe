@@ -1,7 +1,8 @@
 package com.mystipixel.royalwardrobe.admin;
 
+import com.mystipixel.royalcommon.profile.ProfileKey;
+import com.mystipixel.royalcommon.profile.ProfileScope;
 import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
-import com.mystipixel.royalwardrobe.scope.ScopeResolver;
 import com.mystipixel.royalwardrobe.storage.RecoveryFile;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import com.mystipixel.royalwardrobe.wardrobe.ArmorSet;
@@ -13,22 +14,28 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
 /**
- * {@code /wardrobe view}, {@code failed} and {@code clear-damaged}, for {@code royalwardrobe.admin}. None of
- * them claims the player: an offline wardrobe is only read, so it stays free for the server they join next.
+ * {@code /wardrobe view}, {@code failed} and {@code clear-damaged}, and what staff decide about profiles:
+ * {@code old-data}, {@code skyblock-removed} and {@code hand-back}. For {@code royalwardrobe.admin}. None of them
+ * claims the player: an offline wardrobe is only read, so it stays free for the server they join next.
  */
 public final class AdminCommands {
 
-    public static final List<String> NAMES = List.of("view", "failed", "clear-damaged");
+    public static final List<String> NAMES = List.of("view", "failed", "clear-damaged", "old-data", "skyblock-removed",
+            "hand-back");
+
+    private static final int OLD_DATA_SHOWN = 50;
 
     private final RoyalWardrobePlugin plugin;
 
@@ -41,6 +48,9 @@ public final class AdminCommands {
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "view" -> view(sender, label, args);
             case "failed" -> failed(sender, label, args);
+            case "old-data" -> oldData(sender, label, args);
+            case "skyblock-removed" -> skyblockRemoved(sender, label, args);
+            case "hand-back" -> handBack(sender, label, args);
             default -> clearDamaged(sender, label, args);
         }
     }
@@ -97,6 +107,141 @@ public final class AdminCommands {
                         });
                     });
                 }));
+    }
+
+    // sets from before RoyalSkyblock, or from a time without it, that are on no profile
+    private void oldData(CommandSender sender, String label, String[] args) {
+        if (args.length == 1) {
+            plugin.profiles().oldData(OLD_DATA_SHOWN + 1).whenCompleteAsync((players, error) -> {
+                if (error != null) {
+                    plugin.getLogger().log(Level.WARNING, "Could not list old wardrobes", error);
+                    plugin.messages().sendPlain(sender, "admin.read-failed", Map.of());
+                } else if (players.isEmpty()) {
+                    plugin.messages().sendPlain(sender, "admin.old-data-none", Map.of());
+                } else {
+                    plugin.messages().sendPlain(sender, "admin.old-data-header", Map.of("label", label));
+                    players.stream().limit(OLD_DATA_SHOWN).forEach(player -> plugin.messages().sendPlain(sender,
+                            "admin.old-data-line", Map.of("player", nameOf(player), "uuid", player.toString())));
+                    if (players.size() > OLD_DATA_SHOWN) {
+                        plugin.messages().sendPlain(sender, "admin.old-data-more",
+                                Map.of("count", Integer.toString(OLD_DATA_SHOWN)));
+                    }
+                }
+            }, plugin.main()::execute);
+            return;
+        }
+        if (args.length != 3 || !args[1].equalsIgnoreCase("move")) {
+            plugin.messages().sendPlain(sender, "admin.usage-old-data", Map.of("label", label));
+            return;
+        }
+        withPlayer(sender, args[2], (owner, name) -> plugin.profiles().moveOldData(owner)
+                .thenAccept(outcome -> {
+                    int sets = plugin.storage().takenFrom(new ProfileKey(owner, WardrobeStorage.PER_PLAYER));
+                    Player online = plugin.getServer().getPlayer(owner);
+                    if (outcome == ProfileScope.Outcome.MOVED && online != null) {
+                        plugin.messages().send(online, "old-sets-moved");
+                    }
+                    report(sender, name, sets, outcome, false);
+                }));
+    }
+
+    private void skyblockRemoved(CommandSender sender, String label, String[] args) {
+        if (args.length != 2 || !args[1].equalsIgnoreCase("confirm")) {
+            plugin.messages().sendPlain(sender, "admin.skyblock-removed", Map.of("label", label));
+            return;
+        }
+        try {
+            if (!plugin.profiles().confirmRemoval(sender.getName())) {
+                plugin.messages().sendPlain(sender, "admin.skyblock-still-here", Map.of());
+                return;
+            }
+        } catch (IOException e) {
+            plugin.getLogger().log(Level.SEVERE, "Could not write down that RoyalSkyblock was removed", e);
+            plugin.messages().sendPlain(sender, "admin.read-failed", Map.of());
+            return;
+        }
+        plugin.getLogger().info(sender.getName() + " confirmed that RoyalSkyblock was removed for good.");
+        plugin.messages().sendPlain(sender, "admin.skyblock-removed-confirmed", Map.of("label", label));
+    }
+
+    private void handBack(CommandSender sender, String label, String[] args) {
+        if (args.length < 2 || args.length > 3) {
+            plugin.messages().sendPlain(sender, "admin.usage-hand-back", Map.of("label", label));
+            return;
+        }
+        withPlayer(sender, args[1], (owner, name) -> {
+            UUID profile = args.length < 3 ? null : uuid(args[2]);
+            if (profile == null) {
+                listProfiles(sender, label, owner, name);
+                return;
+            }
+            plugin.storage().submit(() -> {
+                ProfileScope.Outcome refused = null;
+                try {
+                    // a copy open there would still have the sets as they were
+                    if (plugin.storage().openElsewhere(owner)) {
+                        refused = ProfileScope.Outcome.ON_ANOTHER_SERVER;
+                    }
+                } catch (SQLException e) {
+                    plugin.getLogger().log(Level.SEVERE, "Could not see whether another server has the wardrobe of "
+                            + name, e);
+                    refused = ProfileScope.Outcome.FAILED;
+                }
+                ProfileScope.Outcome answer = refused;
+                onMain(() -> {
+                    if (answer != null) {
+                        report(sender, name, 0, answer, true);
+                        return;
+                    }
+                    plugin.profiles().handBack(owner, profile).thenAccept(outcome -> report(sender, name,
+                            plugin.storage().takenFrom(ProfileKey.of(owner, profile)), outcome, true));
+                });
+            });
+        });
+    }
+
+    private void listProfiles(CommandSender sender, String label, UUID owner, String name) {
+        plugin.storage().submit(() -> {
+            List<String> scopes = plugin.storage().scopes(owner);
+            onMain(() -> {
+                List<String> profiles = scopes == null ? List.of()
+                        : scopes.stream().filter(scope -> uuid(scope) != null).toList();
+                if (scopes == null) {
+                    plugin.messages().sendPlain(sender, "admin.read-failed", Map.of());
+                } else if (profiles.isEmpty()) {
+                    plugin.messages().sendPlain(sender, "admin.nothing-there", Map.of("player", name));
+                } else {
+                    plugin.messages().sendPlain(sender, "admin.hand-back-which",
+                            Map.of("label", label, "player", name, "profiles", String.join(", ", profiles)));
+                }
+            });
+        });
+    }
+
+    private void report(CommandSender sender, String name, int sets, ProfileScope.Outcome outcome,
+                        boolean handedBack) {
+        Map<String, String> values = Map.of("player", name);
+        switch (outcome) {
+            case MOVED -> {
+                plugin.getLogger().info(sender.getName() + " moved " + sets + " saved set(s) of " + name + ".");
+                if (handedBack) {
+                    plugin.messages().sendPlain(sender, "admin.handed-back", values);
+                } else {
+                    plugin.messages().sendPlain(sender, "admin.old-data-moved", values);
+                }
+            }
+            case NOTHING_THERE -> plugin.messages().sendPlain(sender, "admin.nothing-there", values);
+            case NO_PROFILE_FOR_IT -> plugin.messages().sendPlain(sender, "admin.no-profile-for-it", values);
+            case BUSY, ON_ANOTHER_SERVER -> plugin.messages().sendPlain(sender, "admin.wardrobe-busy", values);
+            case NOT_NOW -> {
+                if (handedBack) {
+                    plugin.messages().sendPlain(sender, "admin.not-removed", values);
+                } else {
+                    plugin.messages().sendPlain(sender, "admin.needs-skyblock", values);
+                }
+            }
+            case FAILED -> plugin.messages().sendPlain(sender, "admin.read-failed", values);
+        }
     }
 
     private void report(CommandSender sender, String name, int slot, WardrobeStorage.Cleared result) {
@@ -214,22 +359,29 @@ public final class AdminCommands {
 
     /** Finds the wardrobe an admin means, asking for a profile when there are several. Main thread, both ways. */
     private void withWardrobe(CommandSender sender, String who, String profile, Found found) {
+        withPlayer(sender, who, (owner, name) -> withWardrobe(sender, owner, name, profile, found));
+    }
+
+    private void withPlayer(CommandSender sender, String who, BiConsumer<UUID, String> found) {
         OfflinePlayer player = find(who);
         if (player == null) {
             plugin.messages().sendPlain(sender, "admin.unknown-player", Map.of("player", who));
             return;
         }
-        UUID owner = player.getUniqueId();
-        String name = player.getName() == null ? who : player.getName();
+        found.accept(player.getUniqueId(), player.getName() == null ? who : player.getName());
+    }
+
+    private void withWardrobe(CommandSender sender, UUID owner, String name, String profile, Found found) {
         if (profile != null) {
             found.accept(owner, name, profile);
             return;
         }
         if (!plugin.scopes().perProfile()) {
-            found.accept(owner, name, ScopeResolver.GLOBAL);
+            found.accept(owner, name, WardrobeStorage.PER_PLAYER);
             return;
         }
-        String playing = player.getPlayer() == null ? null : plugin.scopes().scopeFor(player.getPlayer());
+        Player online = plugin.getServer().getPlayer(owner);
+        String playing = online == null ? null : plugin.scopes().scopeFor(online);
         if (playing != null) {
             found.accept(owner, name, playing);
             return;
@@ -268,7 +420,15 @@ public final class AdminCommands {
 
     private void onMain(Runnable task) {
         if (plugin.isEnabled()) {
-            plugin.getServer().getScheduler().runTask(plugin, task);
+            plugin.main().execute(task);
+        }
+    }
+
+    private static UUID uuid(String text) {
+        try {
+            return UUID.fromString(text);
+        } catch (IllegalArgumentException notAnId) {
+            return null;
         }
     }
 
@@ -287,6 +447,18 @@ public final class AdminCommands {
                 out.add(option);
             }
         };
+        String command = args[0].toLowerCase(Locale.ROOT);
+        if (command.equals("skyblock-removed")) {
+            return out;                          // confirm is typed on purpose
+        }
+        if (command.equals("old-data")) {
+            if (args.length == 2) {
+                add.accept("move");
+            } else if (args.length == 3) {
+                plugin.getServer().getOnlinePlayers().forEach(player -> add.accept(player.getName()));
+            }
+            return out;
+        }
         boolean failed = args[0].equalsIgnoreCase("failed");
         if (args.length == 2 && failed) {
             List.of("give", "discard").forEach(add);
