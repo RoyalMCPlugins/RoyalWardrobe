@@ -50,6 +50,10 @@ The file disappears once there is nothing left in it.
 The plugin does not start when `config.yml`, `messages.yml`, `gui/wardrobe.yml` or that file has a YAML
 error; the console names the file and line.
 
+New settings are added to `config.yml` at startup after an update, with their comments. Your own lines are not changed,
+and the file from before is kept next to it as `config.yml.bak-<date>`. Only
+`slots.max` is left for you to add: without it the limit is what the menu holds.
+
 ### RoyalSkyblock co-ops
 
 When a member leaves a co-op, the sets saved on that profile follow the rest of their things: into the

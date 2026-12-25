@@ -165,7 +165,7 @@ public final class WardrobeStorage {
                 }
             });
         }
-        String properties = copy.getString("mysql.properties", "useSSL=false");
+        String properties = copy.getString("mysql.properties", DatabaseSettings.DEFAULT_MYSQL_PROPERTIES);
         for (String timeout : new String[]{"connectTimeout=5000", "socketTimeout=30000"}) {
             if (!properties.contains(timeout.substring(0, timeout.indexOf('=') + 1))) {
                 properties += (properties.isBlank() ? "" : "&") + timeout;
