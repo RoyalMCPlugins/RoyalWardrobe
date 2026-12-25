@@ -2,6 +2,7 @@ package com.mystipixel.royalwardrobe.gui;
 
 import com.mystipixel.royalwardrobe.RoyalWardrobePlugin;
 import com.mystipixel.royalwardrobe.gui.menu.ItemSpec;
+import com.mystipixel.royalwardrobe.hooks.ArmorRequirements;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
 import com.mystipixel.royalwardrobe.util.Text;
@@ -58,6 +59,7 @@ public final class WardrobeMenu {
     private int previousSlot;
     private int nextSlot;
     private int closeSlot;
+    private final ArmorRequirements requirements;
     // the menu is rebuilt on every click; specs and placeholder-free items are parsed once per reload
     private final Map<String, ItemSpec> specs = new HashMap<>();
     private final Map<String, ItemStack> fixedItems = new HashMap<>();
@@ -66,6 +68,7 @@ public final class WardrobeMenu {
         this.plugin = plugin;
         this.swapRules = swapRules;
         this.textInput = textInput;
+        this.requirements = new ArmorRequirements(plugin.getServer(), plugin.getLogger());
         reload();
     }
 
@@ -81,6 +84,7 @@ public final class WardrobeMenu {
         this.buttons = parseButtons();
         specs.clear();
         fixedItems.clear();
+        requirements.reload();
     }
 
     public int capacity() {
@@ -209,11 +213,6 @@ public final class WardrobeMenu {
             if (index < 0 || index >= SIZE) {
                 plugin.getLogger().warning("Button " + i + " in the wardrobe menu has no valid row/column"
                         + " or slot, skipping.");
-                continue;
-            }
-            if (index >= SIZE) {
-                plugin.getLogger().warning("Button " + i + " in the wardrobe menu is at slot " + index
-                        + ", outside the menu, skipping.");
                 continue;
             }
             if (inGrid(index, columns)) {
@@ -385,7 +384,7 @@ public final class WardrobeMenu {
             inv.setItem(c + DYE_ROW * 9, locked && !active
                     ? item("dye.locked.item", "dye.locked.lore",
                             Map.of("number", Integer.toString(setIndex + 1)))
-                    : dyeFor(set, active, setIndex, data));
+                    : dyeFor(player, set, active, setIndex, data));
         }
 
         if (page > 0) {
@@ -473,15 +472,53 @@ public final class WardrobeMenu {
         return ph;
     }
 
-    private ItemStack dyeFor(ArmorSet set, boolean active, int setIndex, WardrobeData data) {
+    private ItemStack dyeFor(Player player, ArmorSet set, boolean active, int setIndex, WardrobeData data) {
         Map<String, String> ph = setPlaceholders(set, setIndex, data);
-        if (active) {
-            return item("dye.unequip.item", "dye.unequip.lore", ph);
+        if (!active && (set == null || set.isEmpty())) {
+            return item("dye.store.item", "dye.store.lore", ph);
         }
-        if (set != null && !set.isEmpty()) {
-            return item("dye.equip.item", "dye.equip.lore", ph);
+        String dye = active ? "dye.unequip" : "dye.equip";
+        List<String> block = gui.getStringList("requirements");
+        List<String> unmet = set == null || block.isEmpty() ? List.of() : requirements.unmet(player, set);
+        // the set's placeholders first: a requirement's own text is shown as it is
+        return spec(dye + ".item").buildWith(ph, withRequirements(
+                ItemSpec.apply(gui.getStringList(dye + ".lore"), ph), ItemSpec.apply(block, ph), unmet));
+    }
+
+    private static final String REQUIREMENTS = "%requirements%";
+    private static final String REQUIREMENT = "%requirement%";
+
+    /**
+     * The lore with {@code block} where it says %requirements%, or below it in a menu file from before that
+     * line. The line with %requirement% is repeated for each one; with none unmet nothing is added.
+     */
+    static List<String> withRequirements(List<String> lore, List<String> block, List<String> unmet) {
+        List<String> lines = new ArrayList<>();
+        if (!unmet.isEmpty()) {
+            for (String line : block) {
+                if (line.contains(REQUIREMENT)) {
+                    unmet.forEach(requirement -> lines.add(line.replace(REQUIREMENT, requirement)));
+                } else {
+                    lines.add(line);
+                }
+            }
         }
-        return item("dye.store.item", "dye.store.lore", ph);
+        List<String> out = new ArrayList<>();
+        boolean placed = false;
+        for (String line : lore) {
+            if (line.strip().equals(REQUIREMENTS)) {
+                if (!placed) {
+                    out.addAll(lines);
+                }
+                placed = true;
+            } else {
+                out.add(line);
+            }
+        }
+        if (!placed) {
+            out.addAll(lines);
+        }
+        return out;
     }
 
     public void handleClick(Player player, WardrobeHolder holder, int slot, boolean rightClick) {
@@ -1129,9 +1166,12 @@ public final class WardrobeMenu {
     }
 
     private ItemStack buildItem(String itemPath, String lorePath, Map<String, String> ph) {
-        ItemSpec spec = specs.computeIfAbsent(itemPath, path -> ItemSpec.parse(gui.getString(path)));
         List<String> lore = lorePath == null ? List.of() : gui.getStringList(lorePath);
-        return spec.build(ph, lore);
+        return spec(itemPath).build(ph, lore);
+    }
+
+    private ItemSpec spec(String itemPath) {
+        return specs.computeIfAbsent(itemPath, path -> ItemSpec.parse(gui.getString(path)));
     }
 
     /** What a set is made of: the name of the EcoArmor set when it is a whole one, else its pieces' names. */

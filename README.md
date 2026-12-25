@@ -31,6 +31,10 @@ You can also build sets by hand: drag individual pieces into any inactive column
 piece from your inventory to drop it into the first empty matching slot. A piece goes in the row it is
 worn in, so anything the game lets you wear there counts, custom wearables included.
 
+With EcoArmor or EcoItems, a set whose armor has requirements the player doesn't meet (a skill level, say)
+lists them under its name. The text is the armor's own `not-met-lines`, so a requirement without any is not
+listed. `requirements` in `gui/wardrobe.yml` sets the wording. Neither plugin is needed.
+
 If the wardrobe can't be read (the database is down, say), it stays shut rather than opening empty:
 storing into a slot that only looks free would overwrite the set that is really there.
 
@@ -45,6 +49,10 @@ The file disappears once there is nothing left in it.
 
 The plugin does not start when `config.yml`, `messages.yml`, `gui/wardrobe.yml` or that file has a YAML
 error; the console names the file and line.
+
+New settings are added to `config.yml` at startup after an update, with their comments. Your own lines are not changed,
+and the file from before is kept next to it as `config.yml.bak-<date>`. Only
+`slots.max` is left for you to add: without it the limit is what the menu holds.
 
 ### RoyalSkyblock co-ops
 

@@ -5,6 +5,7 @@ import com.mystipixel.royalwardrobe.gui.WardrobeMenu;
 import com.mystipixel.royalwardrobe.message.MessageManager;
 import com.mystipixel.royalwardrobe.gui.WardrobeMenuListener;
 import com.mystipixel.royalwardrobe.gui.WardrobeSessions;
+import com.mystipixel.royalcommon.config.MissingKeys;
 import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royalcommon.config.ConfigFile;
 import com.mystipixel.royalcommon.hooks.SkyblockSave;
@@ -46,6 +47,8 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         try {
             this.config = ConfigFile.of(this, "config.yml").build();
             config.load();
+            // without slots.max the limit is what the menu holds, which can be more than the shipped number
+            MissingKeys.in(config).leaveOut("slots.max").applyAndLog();
             this.gui = ConfigFile.of(this, "gui/wardrobe.yml").build();
             gui.load();
             this.messages = new MessageManager(this);
