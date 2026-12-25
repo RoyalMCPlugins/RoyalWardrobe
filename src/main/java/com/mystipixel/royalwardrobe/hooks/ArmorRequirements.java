@@ -10,6 +10,8 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -36,10 +38,11 @@ public final class ArmorRequirements {
     /** The lines for every piece of the set, each once, with {@code &} colour codes. */
     public List<String> unmet(Player player, ArmorSet set) {
         Set<String> lines = new LinkedHashSet<>();
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         for (ItemStack piece : set.pieces()) {
             if (piece != null && !piece.isEmpty()) {
-                ecoArmor.collect(player, piece, lines);
-                ecoItems.collect(player, piece, lines);
+                ecoArmor.collect(player, piece, seen, lines);
+                ecoItems.collect(player, piece, seen, lines);
             }
         }
         return new ArrayList<>(lines);
@@ -52,8 +55,11 @@ public final class ArmorRequirements {
     }
 
     private interface Reader {
-        /** The libreforge {@code ProvidedHolder}s whose requirements the piece shows. */
-        List<Object> holders(ItemStack piece) throws ReflectiveOperationException;
+        /**
+         * The libreforge {@code ProvidedHolder}s whose requirements the piece shows. {@code seen} takes what all
+         * pieces of a set share, so that it is checked once.
+         */
+        List<Object> holders(ItemStack piece, Set<Object> seen) throws ReflectiveOperationException;
     }
 
     private interface ReaderFactory {
@@ -81,7 +87,7 @@ public final class ArmorRequirements {
             failureLogged = false;
         }
 
-        void collect(Player player, ItemStack piece, Set<String> into) {
+        void collect(Player player, ItemStack piece, Set<Object> seen, Set<String> into) {
             Plugin source = server.getPluginManager().getPlugin(pluginName);
             if (source == null || !source.isEnabled()) {
                 return;
@@ -94,7 +100,7 @@ public final class ArmorRequirements {
             }
             try {
                 // a copy: reading may rewrite old item data, and the stored piece must stay as it is
-                for (Object holder : reader.holders(piece.clone())) {
+                for (Object holder : reader.holders(piece.clone(), seen)) {
                     for (Object line : (List<?>) notMetLines.invoke(holder, player)) {
                         String text = String.valueOf(line).replace('§', '&');
                         if (!text.isBlank()) {
@@ -155,14 +161,17 @@ public final class ArmorRequirements {
         }
 
         @Override
-        public List<Object> holders(ItemStack piece) throws ReflectiveOperationException {
+        public List<Object> holders(ItemStack piece, Set<Object> seen) throws ReflectiveOperationException {
             Object set = setOnItem.invoke(null, piece);
             if (set == null) {
                 return List.of();
             }
             boolean advanced = (boolean) isAdvanced.invoke(null, piece);
             List<Object> holders = new ArrayList<>(2);
-            holders.add(provided.newInstance((advanced ? advancedHolder : regularHolder).invoke(set)));
+            Object whole = (advanced ? advancedHolder : regularHolder).invoke(set);
+            if (seen.add(whole)) {
+                holders.add(provided.newInstance(whole));
+            }
             Object own = pieceHolder.invoke(set, piece);
             if (own != null) {
                 holders.add(own);
@@ -186,7 +195,7 @@ public final class ArmorRequirements {
         }
 
         @Override
-        public List<Object> holders(ItemStack piece) throws ReflectiveOperationException {
+        public List<Object> holders(ItemStack piece, Set<Object> seen) throws ReflectiveOperationException {
             List<Object> holders = new ArrayList<>(1);
             for (Object item : (List<?>) find.invoke(finder, piece)) {
                 holders.add(provided.newInstance(item, piece));

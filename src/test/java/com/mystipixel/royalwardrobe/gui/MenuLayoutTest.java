@@ -67,7 +67,7 @@ class MenuLayoutTest {
     void requirementsGoWhereTheLoreSaysOrBelowIt() throws IOException {
         List<String> block = load().getStringList("requirements");
         List<String> unmet = List.of("&cCombat 20", "Mining 3");
-        assertEquals(List.of("a", "", "&cSome effects of this set won't work yet:", "&8- &c&cCombat 20",
+        assertEquals(List.of("a", "", "&cRequirements you don't meet right now:", "&8- &c&cCombat 20",
                         "&8- &cMining 3", "b"),
                 WardrobeMenu.withRequirements(List.of("a", "%requirements%", "b"), block, unmet));
         assertEquals(6, WardrobeMenu.withRequirements(List.of("a", "b"), block, unmet).size());

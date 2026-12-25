@@ -478,9 +478,11 @@ public final class WardrobeMenu {
             return item("dye.store.item", "dye.store.lore", ph);
         }
         String dye = active ? "dye.unequip" : "dye.equip";
-        List<String> unmet = set == null ? List.of() : requirements.unmet(player, set);
-        return spec(dye + ".item").build(ph, withRequirements(gui.getStringList(dye + ".lore"),
-                gui.getStringList("requirements"), unmet));
+        List<String> block = gui.getStringList("requirements");
+        List<String> unmet = set == null || block.isEmpty() ? List.of() : requirements.unmet(player, set);
+        // the set's placeholders first: a requirement's own text is shown as it is
+        return spec(dye + ".item").buildWith(ph, withRequirements(
+                ItemSpec.apply(gui.getStringList(dye + ".lore"), ph), ItemSpec.apply(block, ph), unmet));
     }
 
     private static final String REQUIREMENTS = "%requirements%";
