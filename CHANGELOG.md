@@ -1,3 +1,19 @@
+## 2026.52.1 - 2026-12-25
+
+### Before you update
+- Back up `plugins/RoyalWardrobe/` and your database first.
+- New settings are now added to your `config.yml` at startup, with their comments. Your own lines are not changed, and the old file is kept as `config.yml.bak-<date>`.
+- `slots.max` is not added when it is missing. Without it, the limit is the number of sets the menu holds, as before.
+- `gui/wardrobe.yml` is not changed. The new lines for requirements show below the text of a set. Put `%requirements%` in `dye.equip.lore` and `dye.unequip.lore` to move them.
+
+### Features
+- The menu shows under a set which requirements of its armor the player doesn't meet, such as a skill level. This works with EcoArmor and EcoItems and is on by default. Neither plugin is needed.
+- The text comes from the armor's own `not-met-lines`. A requirement without any is not shown.
+- `requirements` in `gui/wardrobe.yml` sets the wording. Add `requirements: []` to show nothing.
+
+### Fixes
+- A MySQL config without a `properties` line can log in to a new MySQL 8 server.
+
 ## 2026.52.0 - 2026-12-24
 
 ### Before you update
