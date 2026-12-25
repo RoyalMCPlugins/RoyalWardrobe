@@ -80,6 +80,7 @@ dye:
     lore:
       - "&7Pieces: &f%pieces%"
       - "&7First worn: &f%first_worn%"
+      - "%requirements%"
       - ""
       - "&eClick to equip &7(swaps with what you're wearing)"
       - "&8Right-click to rename"
@@ -101,9 +102,18 @@ dye:
     lore:
       - "&7This is the setup you're wearing."
       - "&7First worn: &f%first_worn%"
+      - "%requirements%"
       - "&8Right-click to rename"
       - ""
       - "&eClick to unequip"
+
+# Shown for a set whose EcoArmor or EcoItems armor has requirements the player doesn't meet. It goes where the
+# equip or unequip lore says %requirements%, or below that lore when it doesn't. The line with %requirement% is
+# repeated for each one; the text comes from the armor's own 'not-met-lines'. Set to [] to show nothing.
+requirements:
+  - ""
+  - "&cSome effects of this set won't work yet:"
+  - "&8- &c%requirement%"
 
 # The read-only copy an admin sees with /wardrobe view <player>. Navigation is shared with the menu.
 # The title also takes %player%.
