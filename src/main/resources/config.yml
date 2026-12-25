@@ -31,9 +31,9 @@ slots:
   max: 18
 
 wardrobe:
-  # With RoyalSkyblock, each profile has its own wardrobe; PlaceholderAPI isn't needed and this can stay as
-  # it is, a blank value is not used. Without it, each player has one. Only change this to use another
-  # profile plugin's placeholder instead (needs PlaceholderAPI).
+  # With RoyalSkyblock, each profile has its own wardrobe; PlaceholderAPI isn't needed and this setting
+  # is not used. Without it, each player has one, unless this names another profile plugin's placeholder
+  # (needs PlaceholderAPI).
   # A player with no active profile can't open the wardrobe.
   scope-placeholder: "%royalskyblock_profile_id%"
 
