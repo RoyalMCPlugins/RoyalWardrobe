@@ -20,8 +20,8 @@ import org.bstats.charts.SimplePie;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
- * RoyalWardrobe: store armor sets and swap between them from a GUI. Scoped per RoyalSkyblock profile
- * when PlaceholderAPI resolves one (see {@link ScopeResolver}), otherwise one wardrobe per player.
+ * RoyalWardrobe: store armor sets and swap between them from a GUI. One wardrobe per RoyalSkyblock
+ * profile while RoyalSkyblock runs, otherwise one per player (see {@link ScopeResolver}).
  */
 public final class RoyalWardrobePlugin extends JavaPlugin {
 
@@ -95,9 +95,9 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         }
 
         setupMetrics();
-        // expansions register after plugins enable, so per-profile mode is decided on each open instead
-        getLogger().info("RoyalWardrobe enabled: capacity " + capacity() + " sets, per-profile when "
-                + getConfig().getString("wardrobe.scope-placeholder", "") + " is available.");
+        // another profile plugin's expansion may register after this, so the mode is checked again on each open
+        getLogger().info("RoyalWardrobe enabled: capacity " + capacity() + " sets, one wardrobe per "
+                + (scopes.perProfile() ? "profile." : "player."));
     }
 
     @Override
