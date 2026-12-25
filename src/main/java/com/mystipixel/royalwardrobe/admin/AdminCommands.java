@@ -14,7 +14,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
 import java.io.IOException;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -175,28 +174,8 @@ public final class AdminCommands {
                 listProfiles(sender, label, owner, name);
                 return;
             }
-            plugin.storage().submit(() -> {
-                ProfileScope.Outcome refused = null;
-                try {
-                    // a copy open there would still have the sets as they were
-                    if (plugin.storage().openElsewhere(owner)) {
-                        refused = ProfileScope.Outcome.ON_ANOTHER_SERVER;
-                    }
-                } catch (SQLException e) {
-                    plugin.getLogger().log(Level.SEVERE, "Could not see whether another server has the wardrobe of "
-                            + name, e);
-                    refused = ProfileScope.Outcome.FAILED;
-                }
-                ProfileScope.Outcome answer = refused;
-                onMain(() -> {
-                    if (answer != null) {
-                        report(sender, name, 0, answer, true);
-                        return;
-                    }
-                    plugin.profiles().handBack(owner, profile).thenAccept(outcome -> report(sender, name,
-                            plugin.storage().takenFrom(ProfileKey.of(owner, profile)), outcome, true));
-                });
-            });
+            plugin.profiles().handBack(owner, profile).thenAccept(outcome -> report(sender, name,
+                    plugin.storage().takenFrom(ProfileKey.of(owner, profile)), outcome, true));
         });
     }
 

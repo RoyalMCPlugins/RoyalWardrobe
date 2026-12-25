@@ -1,6 +1,7 @@
 package com.mystipixel.royalwardrobe.storage;
 
 import com.mystipixel.royalcommon.profile.ProfileKey;
+import com.mystipixel.royalcommon.profile.ProfileRows;
 import com.mystipixel.royalcommon.profile.ProfileScope;
 import com.mystipixel.royalcommon.profile.Skyblock;
 import com.mystipixel.royalcommon.profile.testing.PretendSkyblock;
@@ -30,6 +31,7 @@ import java.util.logging.Logger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -187,7 +189,6 @@ class SharedWardrobeStorageTest {
                     st.executeUpdate();
                 }
             }
-            a.load(one.player(), one.scope(), 3);
             List<CompletableFuture<Void>> running = new ArrayList<>();
             for (WardrobeStorage server : List.of(a, b)) {
                 running.add(CompletableFuture.runAsync(() -> {
@@ -211,7 +212,6 @@ class SharedWardrobeStorageTest {
             }
             assertEquals(sets, stored);
         }
-        assertEquals(WardrobeStorage.SaveResult.CONFLICT, a.saveAll(one.player(), one.scope(), named(0, "stale")));
     }
 
     @Test
@@ -246,12 +246,18 @@ class SharedWardrobeStorageTest {
             assertEquals(ProfileScope.Outcome.MOVED, without.handBack(owner, solo).get(20, TimeUnit.SECONDS));
             assertEquals(WardrobeStorage.PER_PLAYER + " 4", place(st));
 
-            // staff are refused while another server still has it open
+            // nothing moves while another server still has it open
             WardrobeStorage b = mysql("b", database);
             b.load(owner, "elsewhere", 3);
-            assertTrue(again.openElsewhere(owner));
+            st.executeUpdate("UPDATE wardrobe_sets SET scope = '" + solo + "'");
+            assertEquals(ProfileScope.Outcome.ON_ANOTHER_SERVER, without.handBack(owner, solo).get(20, TimeUnit.SECONDS));
+            ProfileKey from = ProfileKey.of(owner, solo);
+            ProfileKey to = ProfileKey.of(owner, UUID.randomUUID());
+            assertThrows(ProfileRows.NotYetException.class, () -> again.move(from, to));
+            assertEquals(solo + " 4", place(st));
             b.release(owner);
-            assertFalse(again.openElsewhere(owner));
+            again.move(from, to);
+            assertEquals(to.scope() + " 0", place(st));
         }
     }
 

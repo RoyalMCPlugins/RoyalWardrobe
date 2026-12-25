@@ -142,6 +142,10 @@ final class WardrobeRows implements ProfileRows {
     // in a fixed order, so two servers moving at once can't lock each other out
     private void lock(Tx tx, ProfileKey from, ProfileKey to) throws SQLException {
         List<ProfileKey> keys = new ArrayList<>(to == null ? List.of(from) : List.of(from, to));
+        if (to != null && storage.openElsewhere(to.player())) {
+            // that server's copy would go stale, and gear taken out of a stale copy stays stored as well
+            throw new NotYetException("the wardrobe of " + to.player() + " is still open on another server");
+        }
         keys.sort(Comparator.comparing(ProfileKey::toString));
         for (ProfileKey key : keys) {
             storage.beforeMove(key);

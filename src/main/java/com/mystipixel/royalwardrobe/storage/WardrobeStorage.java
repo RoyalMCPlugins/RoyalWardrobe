@@ -127,6 +127,7 @@ public final class WardrobeStorage {
                     .poolName("RoyalWardrobe")
                     .sqliteFile("wardrobe.db")
                     .mysqlDatabase("royalwardrobe")
+                    .mysqlMinPoolSize(2)         // a move looks at the player's session while its transaction is open
                     .build(), plugin.getDataFolder(), plugin.getLogger());
             this.db = database.tx();             // patient: a failure here stops the plugin
             this.writer = Executors.newSingleThreadExecutor(r -> {
@@ -135,9 +136,9 @@ public final class WardrobeStorage {
                 return t;
             });
             migrate();
-            PlayerHandoff startup = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
-            startup.createTable();
-            startup.releaseLeftovers();
+            this.handoff = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
+            handoff.createTable();
+            handoff.releaseLeftovers();
             if (database.dialect() == Dialect.MYSQL) {
                 this.duplicates = new DuplicateServerCheck(db, "wardrobe", serverId, plugin.getLogger());
                 duplicates.createTable();
@@ -785,7 +786,7 @@ public final class WardrobeStorage {
     }
 
     /** Whether another server still has this player's wardrobes open. Call on the writer thread. */
-    public boolean openElsewhere(UUID player) throws SQLException {
+    boolean openElsewhere(UUID player) throws SQLException {
         return !handoff.awaitSaved(player, Duration.ZERO).ready();
     }
 
