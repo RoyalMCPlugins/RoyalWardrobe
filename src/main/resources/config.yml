@@ -34,7 +34,8 @@ wardrobe:
   # With RoyalSkyblock, each profile has its own wardrobe; PlaceholderAPI isn't needed and this setting
   # is not used. Without it, each player has one, unless this names another profile plugin's placeholder
   # (needs PlaceholderAPI).
-  # A player with no active profile can't open the wardrobe.
+  # A player with no active profile can't open the wardrobe. If RoyalSkyblock is ever missing, wardrobes stay
+  # closed; after removing it for good, confirm that with /wardrobe skyblock-removed.
   scope-placeholder: "%royalskyblock_profile_id%"
 
 # When a player may put on or take off a saved set, in the menu and with /wardrobe equip. All off by default.

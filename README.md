@@ -54,12 +54,29 @@ New settings are added to `config.yml` at startup after an update, with their co
 and the file from before is kept next to it as `config.yml.bak-<date>`. Only
 `slots.max` is left for you to add: without it the limit is what the menu holds.
 
-### RoyalSkyblock co-ops
+### RoyalSkyblock profiles
 
-When a member leaves a co-op, the sets saved on that profile follow the rest of their things: into the
+There is nothing to set up. RoyalWardrobe asks RoyalSkyblock for the active profile; PlaceholderAPI isn't
+needed. While a profile is loading, or when RoyalSkyblock is off, older than 2026.52.2 or missing on a server that
+used it, wardrobes stay closed.
+
+**Adding RoyalSkyblock to a running server.** At their next join, the sets each player had saved go to the oldest
+profile they own that isn't Ironman, once. The database is copied first (`wardrobe.db.before-profiles`, or tables
+ending in `_before_profiles`). Players who own no such profile keep the sets stored until they do. On MySQL this
+starts five minutes after the first start with this version, so start servers without RoyalSkyblock first if they
+share the database. If such a server used it in the last 30 days, or there are sets on profiles already, nothing
+moves by itself: `/wardrobe old-data` lists the players and `/wardrobe old-data move <player>` moves one.
+
+**Co-ops.** When a member leaves a co-op, the sets saved on that profile follow the rest of their things: into the
 wardrobe of the profile they are paid out to, or, with forfeit rules, to whoever claims them. Unclaimed ones
 are deleted when the claim runs out, as are the owner's when a profile is deleted. Moved sets take the next
 free slots, past the player's limit if need be; gear in locked slots can always be taken out.
+
+**Removing RoyalSkyblock for good.** Islands and the inventories of other profiles can't be reached without it.
+Wardrobes then stay closed (also after updating a server that removed it earlier but still has its folder and sets
+on profiles) until you run `/wardrobe skyblock-removed confirm` and restart: from then on every player has one wardrobe. This counts for
+all Royal plugins on the server. Sets saved on profiles stay stored, and
+`/wardrobe hand-back <player> <profile>` puts one profile's sets into the player's wardrobe.
 
 ---
 
@@ -75,13 +92,16 @@ free slots, past the player's limit if need be; gear in locked slots can always 
 /wardrobe view <player> [profile]                   Look into a wardrobe, read-only
 /wardrobe failed [give|discard <id>]                Gear that could not be saved: list it, take it or drop it
 /wardrobe clear-damaged <player> <slot> [profile]   Empty an unreadable slot, keeping its data in a file
+/wardrobe old-data [move <player>]                  Sets without a profile: list them, or move a player's
+/wardrobe skyblock-removed [confirm]                RoyalSkyblock was removed for good
+/wardrobe hand-back <player> <profile>              After that: give a profile's sets to their player
 ```
 
 ## Permissions
 
 ```text
 royalwardrobe.use     default: true    Open and use the wardrobe
-royalwardrobe.admin   default: op      /wardrobe reload, view, failed and clear-damaged
+royalwardrobe.admin   default: op      /wardrobe reload and the commands about other players
 royalwardrobe.bypass  default: false   Ignore the cooldown, combat and world rules
 ```
 
@@ -135,15 +155,11 @@ wardrobe:
   scope-placeholder: "%royalskyblock_profile_id%"
 ```
 
-With RoyalSkyblock, each profile has its own wardrobe. RoyalWardrobe asks RoyalSkyblock for the active
-profile, so PlaceholderAPI isn't needed, and `scope-placeholder` is not used. Without RoyalSkyblock
-each player has one wardrobe; for another profile plugin, set `scope-placeholder` to its placeholder
-(needs PlaceholderAPI). In per-profile mode a player with no active profile can't open their wardrobe;
-it deliberately does not fall back to a per-player one, which every profile would share. Once
-per-profile mode has been seen, the server remembers it in
-`plugins/RoyalWardrobe/per-profile-scope.txt`, so a boot where the profile plugin fails to load keeps
-wardrobes closed instead of opening the shared one, as long as `scope-placeholder` is set. To move to
-one wardrobe per player after removing the profile plugin, blank `scope-placeholder`.
+With RoyalSkyblock (2026.52.2 or newer), each profile has its own wardrobe, see
+[RoyalSkyblock profiles](#royalskyblock-profiles); `scope-placeholder` is not used there. Without it each
+player has one wardrobe. For another profile plugin, set `scope-placeholder` to its placeholder (needs
+PlaceholderAPI): then a player it gives no profile for can't open a wardrobe, and once it has been seen, a start
+where that plugin is missing keeps wardrobes closed. Blank the setting to go back to one per player.
 
 Switching storage backend does **not** migrate existing wardrobes.
 
