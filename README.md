@@ -131,18 +131,19 @@ swapping:                               # when a set may be put on or taken off;
   blocked-worlds: []
 
 wardrobe:
-  # Leave it as it is with RoyalSkyblock. Only change it to use another profile plugin's placeholder.
+  # Not used with RoyalSkyblock. Without it, another profile plugin's placeholder can go here.
   scope-placeholder: "%royalskyblock_profile_id%"
 ```
 
 With RoyalSkyblock, each profile has its own wardrobe. RoyalWardrobe asks RoyalSkyblock for the active
-profile, so PlaceholderAPI isn't needed, and a blank `scope-placeholder` is not used. Without RoyalSkyblock
-each player has one wardrobe. To use another profile plugin instead, set `scope-placeholder` to its
-placeholder (needs PlaceholderAPI). In per-profile mode a player with no active profile can't open
-their wardrobe; it deliberately does not fall back to a per-player one, which every profile would share. Once per-profile mode has been seen, the server remembers it in
+profile, so PlaceholderAPI isn't needed, and `scope-placeholder` is not used. Without RoyalSkyblock
+each player has one wardrobe; for another profile plugin, set `scope-placeholder` to its placeholder
+(needs PlaceholderAPI). In per-profile mode a player with no active profile can't open their wardrobe;
+it deliberately does not fall back to a per-player one, which every profile would share. Once
+per-profile mode has been seen, the server remembers it in
 `plugins/RoyalWardrobe/per-profile-scope.txt`, so a boot where the profile plugin fails to load keeps
-wardrobes closed instead of opening the shared one, as long as `scope-placeholder` is set. To move to one wardrobe per player after removing the
-profile plugin, blank `scope-placeholder`.
+wardrobes closed instead of opening the shared one, as long as `scope-placeholder` is set. To move to
+one wardrobe per player after removing the profile plugin, blank `scope-placeholder`.
 
 Switching storage backend does **not** migrate existing wardrobes.
 

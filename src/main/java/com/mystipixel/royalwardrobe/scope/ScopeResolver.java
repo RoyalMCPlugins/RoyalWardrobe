@@ -12,11 +12,10 @@ import java.util.logging.Logger;
 /**
  * Decides which scope a player's wardrobe belongs to.
  *
- * <p>While RoyalSkyblock runs, the scope is the player's active profile id, asked from RoyalSkyblock itself
- * ({@code RoyalSkyblockApi.activeProfileId}); PlaceholderAPI isn't needed and a blank setting is not used. Only
- * a placeholder of another profile plugin, with PlaceholderAPI installed, is used instead. Without RoyalSkyblock
- * the placeholder decides: the active-profile id when its expansion is registered, otherwise one
- * {@link #GLOBAL} wardrobe per player.
+ * <p>While RoyalSkyblock runs, the scope is always the player's active profile id, asked from RoyalSkyblock
+ * itself ({@code RoyalSkyblockApi.activeProfileId}); PlaceholderAPI isn't needed and the setting is not used.
+ * Without RoyalSkyblock the placeholder decides: the active-profile id when its expansion is registered,
+ * otherwise one {@link #GLOBAL} wardrobe per player.
  *
  * <p>In per-profile mode a player with no active profile gets {@code null}, never {@link #GLOBAL}: the global
  * wardrobe is shared by every profile, so falling back to it would move gear between profiles. Per-profile
@@ -127,31 +126,24 @@ public final class ScopeResolver {
         return fromSkyblock() ? !skyblock.running() : perProfile() && !registered();
     }
 
-    // RoyalSkyblock answers, unless the owner chose another profile plugin's placeholder
+    // RoyalSkyblock answers whenever it runs; the setting only counts on a server without it
     private boolean fromSkyblock() {
-        if (otherProfilePlugin()) {
-            return false;
-        }
         if (!seenSkyblock && skyblock.running()) {
             seenSkyblock = true;
             boolean named = placeholder.equalsIgnoreCase(SKYBLOCK_PLACEHOLDER);
-            if (latch != null) {
+            if (latch != null && (named || expansion == null)) {
                 latch.remember(named ? placeholder : SKYBLOCK_PLACEHOLDER);   // it is compared as spelled
             }
             if (!warnedUnused && !named) {
                 warnedUnused = true;
                 logger.warning("wardrobe.scope-placeholder is "
                         + (placeholder.isEmpty() ? "blank" : "'" + placeholder + "'")
-                        + ", but RoyalSkyblock is running: each profile has its own wardrobe.");
+                        + ", but RoyalSkyblock is running: each profile has its own wardrobe, and the setting is not"
+                        + " used." + (placeholder.isEmpty() ? "" : " Wardrobes saved under that placeholder before stay"
+                        + " where they are; see them with /wardrobe view <player> <its value>."));
             }
         }
         return seenSkyblock;
-    }
-
-    // that needs PlaceholderAPI; wardrobes already kept by such a placeholder wait for it instead of changing hands
-    private boolean otherProfilePlugin() {
-        return expansion != null && !placeholder.equalsIgnoreCase(SKYBLOCK_PLACEHOLDER)
-                && (placeholderApi || seenExpansion);
     }
 
     static boolean perProfile(boolean registeredNow, boolean seenBefore) {

@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -142,21 +143,25 @@ class ScopeResolverTest {
     }
 
     @Test
-    void anotherProfilePluginsPlaceholderIsNotReplacedOnceItWasUsed() {
+    void anyOtherPlaceholderIsNotUsedWhileRoyalSkyblockRuns() {
         UUID id = UUID.randomUUID();
         UUID profile = UUID.randomUUID();
         FakeSkyblock skyblock = new FakeSkyblock();
         skyblock.active.put(id, profile);
-        String other = "%myprofiles_current%";
-        assertEquals(profile.toString(), new ScopeResolver(other, null, null, LOG, false, skyblock).scopeFor(player(id)),
-                "it can't work without PlaceholderAPI, so RoyalSkyblock decides");
+        String other = "%player_name%";
+        latch().remember(other);                     // also when wardrobes were kept by it before
+        for (boolean papi : new boolean[] {false, true}) {
+            Logger logger = mock(Logger.class);
+            ScopeResolver resolver = new ScopeResolver(other, null, latch(), logger, papi, skyblock);
+            assertEquals(profile.toString(), resolver.scopeFor(player(id)));
+            assertTrue(resolver.usesRoyalSkyblockIds());
+            verify(logger, times(1)).warning(contains("not used"));
+        }
 
-        // wardrobes kept by it wait for PlaceholderAPI to come back
-        latch().remember(other);
-        ScopeResolver kept = new ScopeResolver(other, null, latch(), LOG, false, skyblock);
-        assertFalse(kept.usesRoyalSkyblockIds());
-        assertNull(kept.scopeFor(player(id)));
-        assertTrue(kept.waitingForProfiles());
-        assertTrue(latch().seen(other));
+        FakeSkyblock absent = new FakeSkyblock();
+        absent.running = false;
+        ScopeResolver without = new ScopeResolver(other, null, latch(), LOG, false, absent);
+        assertFalse(without.usesRoyalSkyblockIds());
+        assertNull(without.scopeFor(player(id)), "without RoyalSkyblock it waits for its own plugin, as before");
     }
 }
