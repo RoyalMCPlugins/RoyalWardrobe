@@ -63,6 +63,27 @@ class MenuLayoutTest {
         assertTrue(WardrobeMenu.inGrid(8, 9), "a full-width grid has no spare columns");
     }
 
+    @Test
+    void requirementsGoWhereTheLoreSaysOrBelowIt() throws IOException {
+        List<String> block = load().getStringList("requirements");
+        List<String> unmet = List.of("&cCombat 20", "Mining 3");
+        assertEquals(List.of("a", "", "&cRequirements you don't meet right now:", "&8- &c&cCombat 20",
+                        "&8- &cMining 3", "b"),
+                WardrobeMenu.withRequirements(List.of("a", "%requirements%", "b"), block, unmet));
+        assertEquals(6, WardrobeMenu.withRequirements(List.of("a", "b"), block, unmet).size());
+        assertEquals(List.of("a", "b"), WardrobeMenu.withRequirements(List.of("a", "%requirements%", "b"), block, List.of()));
+        assertEquals(List.of("a"), WardrobeMenu.withRequirements(List.of("a"), List.of(), unmet));
+        assertTrue(load().getStringList("dye.equip.lore").contains("%requirements%"));
+        assertTrue(load().getStringList("dye.unequip.lore").contains("%requirements%"));
+    }
+
+    // libreforge hands out hex colours as section-sign codes
+    @Test
+    void hexColoursOfARequirementAreKept() {
+        assertEquals(net.kyori.adventure.text.format.TextColor.color(0x12AB34),
+                com.mystipixel.royalwardrobe.util.Text.of("&x&1&2&a&b&3&4Combat").color());
+    }
+
     private static YamlConfiguration load() throws IOException {
         try (InputStream in = MenuLayoutTest.class.getClassLoader().getResourceAsStream("gui/wardrobe.yml")) {
             assertNotNull(in, "gui/wardrobe.yml is not bundled");

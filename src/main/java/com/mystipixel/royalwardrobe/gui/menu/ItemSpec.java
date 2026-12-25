@@ -71,6 +71,11 @@ public final class ItemSpec {
     }
 
     public ItemStack build(Map<String, String> placeholders, List<String> lore) {
+        return buildWith(placeholders, apply(lore, placeholders));
+    }
+
+    /** As {@link #build}, with lore whose placeholders are already filled in. */
+    public ItemStack buildWith(Map<String, String> placeholders, List<String> lore) {
         ItemStack item = new ItemStack(vanillaMaterial(apply(lookupId, placeholders)));
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
@@ -80,7 +85,7 @@ public final class ItemSpec {
             if (lore != null && !lore.isEmpty()) {
                 List<Component> lines = new ArrayList<>(lore.size());
                 for (String line : lore) {
-                    lines.add(Text.of(apply(line, placeholders)));
+                    lines.add(Text.of(line));
                 }
                 meta.lore(lines);
             }
@@ -152,6 +157,10 @@ public final class ItemSpec {
             return s.substring(1, s.length() - 1);
         }
         return s;
+    }
+
+    public static List<String> apply(List<String> lines, Map<String, String> placeholders) {
+        return lines == null ? List.of() : lines.stream().map(line -> apply(line, placeholders)).toList();
     }
 
     private static String apply(String input, Map<String, String> placeholders) {
