@@ -107,7 +107,7 @@ admin:
   # /{label} hand-back
   hand-back-which: "&e{player} has sets on these profiles: &f{profiles}"
   handed-back: "&a{player} has the sets of that profile in their wardrobe now."
-  not-removed: "&cThat only works after RoyalSkyblock was removed for good, see /wardrobe skyblock-removed."
+  not-removed: "&cThat only works after RoyalSkyblock was removed for good and that was confirmed on this server, see /wardrobe skyblock-removed."
   damaged-cleared: "&aSlot {slot} of {player} is empty again. Its data is kept in &f{file}&a."
   not-damaged: "&eSlot {slot} of {player} isn't damaged, so nothing was changed."
   # /{label} failed: gear from changes that could not be saved and may or may not still be with the player.
