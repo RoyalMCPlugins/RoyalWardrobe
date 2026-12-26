@@ -72,7 +72,7 @@ wardrobe of the profile they are paid out to, or, with forfeit rules, to whoever
 are deleted when the claim runs out, as are the owner's when a profile is deleted. Moved sets take the next
 free slots, past the player's limit if need be; gear in locked slots can always be taken out.
 
-**Removing RoyalSkyblock for good.** Islands and the inventories of other profiles can't be reached without it.
+**Removing RoyalSkyblock for good.** Take it off every server that shares the database first. Islands and the inventories of other profiles can't be reached without it.
 Wardrobes then stay closed (also after updating a server that removed it earlier but still has its folder and sets
 on profiles) until you run `/wardrobe skyblock-removed confirm` and restart: from then on every player has one wardrobe. This counts for
 all Royal plugins on the server. Sets saved on profiles stay stored, and
