@@ -141,7 +141,7 @@ public final class WardrobeMenu {
         if (scope == null) {
             // between profiles: falling back to the shared wardrobe would carry gear across profiles
             playSound(player, "fail");
-            if (plugin.scopes().waitingForExpansion()) {
+            if (plugin.scopes().waitingForProfiles()) {
                 message(player, "wardrobe-unavailable");
             } else {
                 message(player, "no-profile");
