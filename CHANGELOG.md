@@ -1,3 +1,16 @@
+## 2026.52.2 - 2026-12-25
+
+A small safety release. We recommend updating soon if you use RoyalSkyblock.
+
+### Before you update
+- Back up `plugins/RoyalWardrobe/` and your database, as before any update. This version adds no settings and changes no database tables, so you can go back to 2026.52.1.
+- **Only if you use RoyalSkyblock and changed or blanked `wardrobe.scope-placeholder`, or don't have PlaceholderAPI:** wardrobes now follow the profile. Sets stored in a shared wardrobe before stay saved, but are not moved to a profile. Ask players to take them out before you update.
+
+### Changes
+- With RoyalSkyblock, each profile always has its own wardrobe, whatever `wardrobe.scope-placeholder` says. If the setting holds something else, the console says once that it is not used.
+- PlaceholderAPI is no longer needed for wardrobes per profile.
+- Without RoyalSkyblock nothing changes: one wardrobe per player, or per profile of another profile plugin through its placeholder.
+
 ## 2026.52.1 - 2026-12-25
 
 ### Before you update
