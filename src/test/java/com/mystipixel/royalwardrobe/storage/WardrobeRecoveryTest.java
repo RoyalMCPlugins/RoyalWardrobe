@@ -291,52 +291,22 @@ class WardrobeRecoveryTest {
     }
 
     @Test
-    void aMovedWardrobeKeepsWhatTheTargetHadAndLeavesTheWornSetOut() throws Exception {
+    void aMoveNotedByAnOlderVersionIsDoneAtTheStart() throws Exception {
         start();
         row("left", 0, "WORN", 1);
         row("left", 1, "ONE", 0);
-        row("left", 4, "TWO", 0);
+        row("gone", 0, "TWO", 0);
         row("kept", 0, "OWN", 0);
-        List<Integer> moved = move(new Move(owner, "left", owner, "kept"));
-
-        assertEquals(List.of(2), moved);
-        assertEquals(List.of("0 OWN", "1 ONE", "2 TWO"), rows("kept"));
-        assertEquals(List.of(), rows("left"));
-        // the event may come again
-        assertEquals(List.of(0), move(new Move(owner, "left", owner, "kept")));
-        assertEquals(List.of("0 OWN", "1 ONE", "2 TWO"), rows("kept"));
-    }
-
-    @Test
-    void aCopyLoadedBeforeAMoveIsNotSavedOverIt() throws Exception {
-        start();
-        storage.load(owner, "kept", 3);
-        row("left", 0, "ONE", 0);
-        move(new Move(owner, "left", owner, "kept"));
-        assertEquals(SaveResult.CONFLICT, storage.saveAll(owner, "kept", slot("stale")));
-    }
-
-    @Test
-    void aMoveWaitsForTheDatabaseAcrossARestart() throws Exception {
-        start();
-        row("left", 0, "ONE", 0);
-        breakTable();
-        assertEquals(List.of(), move(new Move(owner, "left", owner, "kept")));
         stop(true);
-        repairTable();
+        RecoveryFile file = new RecoveryFile(DataFile.of(dir.toFile(), RecoveryFile.NAME));
+        file.load();
+        file.addMove(new Move(owner, "left", owner, "kept"));
+        file.addMove(new Move(owner, "gone", null, null));
         start();
-        assertEquals(List.of("0 ONE"), rows("kept"));
-        assertTrue(storage.moves().isEmpty());
-    }
-
-    @Test
-    void aForfeitedWardrobeIsDeleted() throws Exception {
-        start();
-        row("left", 0, "ONE", 0);
-        row("kept", 0, "OWN", 0);
-        move(new Move(owner, "left", null, null));
+        assertEquals(List.of("0 OWN", "1 ONE"), rows("kept"));
         assertEquals(List.of(), rows("left"));
-        assertEquals(List.of("0 OWN"), rows("kept"));
+        assertEquals(List.of(), rows("gone"));
+        assertFalse(Files.exists(recoveryFile()));
     }
 
     @Test
@@ -370,13 +340,6 @@ class WardrobeRecoveryTest {
         CompletableFuture<SaveResult> result = new CompletableFuture<>();
         storage.save(owner, SCOPE, slot(name), WardrobeStorage.Change.GEAR, result::complete);
         return result.get(10, TimeUnit.SECONDS);
-    }
-
-    private List<Integer> move(Move move) {
-        List<Integer> moved = new ArrayList<>();
-        storage.addMove(move);
-        storage.runMoves(storage.moves(), (done, sets) -> moved.add(sets));
-        return moved;
     }
 
     private static List<RecoveryFile.StoredSlot> gear(String armor) {

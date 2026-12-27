@@ -129,10 +129,15 @@ public final class WardrobeExpansion extends PlaceholderExpansion implements Lis
                 "active_name", active < 0 ? "" : plugin.menu().setName(data, active)));
     }
 
+    /** Answer and load afresh for this player, without the wait between two loads. */
+    public void forget(UUID player) {
+        answers.remove(player);
+        lastLoad.remove(player);
+        lastAsked.remove(player);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
-        answers.remove(event.getPlayer().getUniqueId());
-        lastLoad.remove(event.getPlayer().getUniqueId());
-        lastAsked.remove(event.getPlayer().getUniqueId());
+        forget(event.getPlayer().getUniqueId());
     }
 }

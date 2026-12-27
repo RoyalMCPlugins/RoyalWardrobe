@@ -8,7 +8,8 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Remembers on disk that wardrobes on this server have been scoped per profile with a given placeholder.
+ * Remembers on disk that wardrobes on this server have been scoped per profile with another profile plugin's
+ * placeholder. RoyalSkyblock's own was kept here too before {@code ProfileScope} remembered it by itself.
  * Without it, a boot where the profile plugin failed to load would quietly hand out the shared per-player
  * wardrobe, and whatever was stored there would vanish again on the next good restart. Blanking or
  * changing the placeholder is how an owner moves off per-profile mode, so the latch only holds for the
@@ -29,6 +30,11 @@ public final class ScopeLatch {
     /** Whether per-profile mode was seen for {@code placeholder} on an earlier run or this one. */
     public boolean seen(String placeholder) {
         return placeholder != null && !placeholder.isEmpty() && placeholder.equals(remembered);
+    }
+
+    /** Whether an older version noted here that this server uses RoyalSkyblock's profiles. */
+    public boolean seenSkyblock() {
+        return ScopeResolver.isSkyblock(remembered);
     }
 
     /** Record that per-profile mode is in use for {@code placeholder}. Writes only when it changes. */

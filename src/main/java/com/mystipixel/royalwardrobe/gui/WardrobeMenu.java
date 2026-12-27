@@ -141,10 +141,10 @@ public final class WardrobeMenu {
         if (scope == null) {
             // between profiles: falling back to the shared wardrobe would carry gear across profiles
             playSound(player, "fail");
-            if (plugin.scopes().waitingForProfiles()) {
-                message(player, "wardrobe-unavailable");
-            } else {
-                message(player, "no-profile");
+            switch (plugin.scopes().whyClosed(player)) {
+                case NO_PROFILE -> message(player, "no-profile");
+                case MOVING -> message(player, "wardrobe-moving");
+                case UNAVAILABLE -> message(player, "wardrobe-unavailable");
             }
             return;
         }
@@ -1035,7 +1035,7 @@ public final class WardrobeMenu {
             if (!plugin.isEnabled()) {
                 return;                          // drained on disable: nobody left to tell
             }
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            plugin.main().execute(() -> {
                 if (result == WardrobeStorage.SaveResult.CONFLICT) {
                     // retrying would write over another server's newer copy; storage logged what was refused
                     plugin.sessions().changedElsewhere(owner, data);
@@ -1119,8 +1119,8 @@ public final class WardrobeMenu {
         });
     }
 
-    /** Save a player who is leaving, if wardrobe changes of theirs are still on the way. */
-    void saveLeavingPlayer(Player player) {
+    /** Save a player who is leaving the server or their profile, if wardrobe changes of theirs are still on the way. */
+    public void saveLeavingPlayer(Player player) {
         String scope = plugin.scopes().scopeFor(player);
         if (scope != null && plugin.storage().needsPlayerSave(player.getUniqueId(), scope)) {
             savePlayer(player);
@@ -1287,7 +1287,7 @@ public final class WardrobeMenu {
         message(player, "save-recovered");
     }
 
-    void notifyMoved(Player player, int sets) {
+    public void notifyMoved(Player player, int sets) {
         plugin.messages().send(player, "sets-moved", Map.of("sets", Integer.toString(sets)));
     }
 

@@ -9,11 +9,18 @@ import com.mystipixel.royalcommon.config.MissingKeys;
 import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royalcommon.config.ConfigFile;
 import com.mystipixel.royalcommon.hooks.SkyblockSave;
+import com.mystipixel.royalcommon.profile.ProfileScope;
+import com.mystipixel.royalcommon.storage.MainQueue;
+import com.mystipixel.royalcommon.storage.MainThread;
 import com.mystipixel.royalcommon.util.Startup;
-import com.mystipixel.royalwardrobe.hooks.SkyblockEvents;
+import com.mystipixel.royalwardrobe.scope.ScopeLatch;
 import com.mystipixel.royalwardrobe.scope.ScopeResolver;
+import com.mystipixel.royalwardrobe.scope.WardrobeProfiles;
 import com.mystipixel.royalwardrobe.storage.WardrobeStorage;
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.Locale;
+import java.util.UUID;
 
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
@@ -30,7 +37,10 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
 
     private WardrobeStorage storage;
     private ScopeResolver scopes;
-    private com.mystipixel.royalwardrobe.scope.ScopeLatch scopeLatch;
+    private ScopeLatch scopeLatch;
+    private ProfileScope profiles;
+    private MainThread main;
+    private com.mystipixel.royalwardrobe.hooks.WardrobeExpansion expansion;
     private WardrobeMenu menu;
     private WardrobeSessions sessions;
     private com.mystipixel.royalwardrobe.gui.TextInput textInput;
@@ -63,6 +73,14 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
             return;
         }
         this.storage = connecting;
+        this.main = MainQueue.bukkit(this);
+        this.scopeLatch = new ScopeLatch(getDataFolder().toPath().resolve("per-profile-scope.txt"), getLogger());
+        this.profiles = storage.profileRows(ProfileScope.builder(this))
+                .mainThread(main)
+                // a blank setting was how an owner said RoyalSkyblock is gone for good
+                .usedBefore(scopeLatch.seenSkyblock() && ScopeResolver.isSkyblock(scopeSetting()))
+                .listener(new WardrobeProfiles(this))
+                .build();
         reloadScopes();
         this.sessions = new WardrobeSessions(this);
         getServer().getPluginManager().registerEvents(sessions, this);
@@ -71,6 +89,12 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         SwapRules swapRules = new SwapRules(System::currentTimeMillis);
         getServer().getPluginManager().registerEvents(swapRules, this);
         this.menu = new WardrobeMenu(this, textInput, swapRules);
+        try {
+            profiles.start();
+        } catch (SQLException | IOException e) {
+            Startup.fail(this, "RoyalWardrobe did not start", e);
+            return;
+        }
 
         getServer().getPluginManager().registerEvents(new WardrobeMenuListener(this), this);
         if (getCommand("wardrobe") != null) {
@@ -86,16 +110,14 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         this.heartbeatTask = getServer().getScheduler().runTaskTimerAsynchronously(this,
                 () -> storage.submit(storage::tick),
                 heartbeatTicks, heartbeatTicks);
-        getServer().getScheduler().runTaskTimer(this, sessions::runMoves, heartbeatTicks, heartbeatTicks);
-        SkyblockEvents.register(this);
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            var expansion = new com.mystipixel.royalwardrobe.hooks.WardrobeExpansion(this);
+            expansion = new com.mystipixel.royalwardrobe.hooks.WardrobeExpansion(this);
             expansion.register();
             getServer().getPluginManager().registerEvents(expansion, this);
         }
 
         setupMetrics();
-        // another profile plugin's expansion may register after this, so the mode is checked again on each open
+        // another profile plugin's expansion may register after this
         getLogger().info("RoyalWardrobe enabled: capacity " + capacity() + " sets, one wardrobe per "
                 + (scopes.perProfile() ? "profile." : "player."));
     }
@@ -112,6 +134,9 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
         if (menu != null) {
             sessions.invalidateAll();
             sessions.flushFailedWrites();
+        }
+        if (profiles != null) {
+            profiles.stop();
         }
         if (storage != null) {
             // without RoyalSkyblock the server saves every player file after this; with it, only a save it
@@ -158,16 +183,36 @@ public final class RoyalWardrobePlugin extends JavaPlugin {
 
     /** Re-read wardrobe.scope-placeholder. Open wardrobes must be closed first: their scope may change. */
     public void reloadScopes() {
-        if (scopeLatch == null) {
-            scopeLatch = new com.mystipixel.royalwardrobe.scope.ScopeLatch(
-                    getDataFolder().toPath().resolve("per-profile-scope.txt"), getLogger());
-        }
-        this.scopes = new ScopeResolver(getConfig().getString("wardrobe.scope-placeholder", "%royalskyblock_profile_id%"),
-                scopes, scopeLatch, getLogger());   // keep per-profile mode latched across reloads and restarts
+        // keeps per-profile mode latched across reloads and restarts
+        this.scopes = new ScopeResolver(profiles, scopeSetting(), scopes, scopeLatch, getLogger());
+    }
+
+    private String scopeSetting() {
+        return getConfig().getString("wardrobe.scope-placeholder", ScopeResolver.SKYBLOCK_PLACEHOLDER);
     }
 
     public ScopeResolver scopes() {
         return scopes;
+    }
+
+    /** Moves between profiles, and what staff can do about them. Ask {@link #scopes} whose wardrobe to use. */
+    public ProfileScope profiles() {
+        return profiles;
+    }
+
+    /**
+     * Where results of the writer thread come back. All of them, in order: a wardrobe read before a move must not
+     * arrive after it.
+     */
+    public MainThread main() {
+        return main;
+    }
+
+    /** The player's profile or their wardrobe's contents changed, so placeholders answer afresh. */
+    public void forgetPlaceholders(UUID player) {
+        if (expansion != null) {
+            expansion.forget(player);
+        }
     }
 
     public MessageManager messages() {

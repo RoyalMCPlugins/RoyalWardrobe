@@ -17,14 +17,14 @@ softdepend:
 commands:
   wardrobe:
     description: Open your armor wardrobe.
-    usage: /wardrobe [equip <number>|list|reload|view|failed|clear-damaged]
+    usage: /wardrobe [equip <number>|list|reload|view|failed|clear-damaged|old-data|skyblock-removed|hand-back]
     aliases: [wr, gear]
 permissions:
   royalwardrobe.use:
     description: Open and use the wardrobe.
     default: true
   royalwardrobe.admin:
-    description: Reload the config, look into wardrobes and recover gear.
+    description: Reload the config, look into wardrobes, recover gear, and handle sets from before or after RoyalSkyblock.
     default: op
   royalwardrobe.bypass:
     description: Swap sets regardless of the cooldown, combat and world rules.

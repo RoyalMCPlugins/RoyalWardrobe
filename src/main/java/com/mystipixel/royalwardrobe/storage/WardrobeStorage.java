@@ -5,6 +5,9 @@ import com.mystipixel.royalwardrobe.wardrobe.ItemCodec;
 import com.mystipixel.royalwardrobe.wardrobe.WardrobeData;
 import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royalcommon.config.DataFile;
+import com.mystipixel.royalcommon.profile.ProfileKey;
+import com.mystipixel.royalcommon.profile.ProfileRows;
+import com.mystipixel.royalcommon.profile.ProfileScope;
 import com.mystipixel.royalcommon.storage.Database;
 import com.mystipixel.royalcommon.storage.DatabaseSettings;
 import com.mystipixel.royalcommon.storage.Dialect;
@@ -13,6 +16,7 @@ import com.mystipixel.royalcommon.storage.PlayerHandoff;
 import com.mystipixel.royalcommon.storage.SchemaVersion;
 import com.mystipixel.royalcommon.storage.ServerId;
 import com.mystipixel.royalcommon.storage.SqlFailures;
+import com.mystipixel.royalcommon.storage.Tx;
 import com.mystipixel.royalcommon.storage.TxRunner;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.MemoryConfiguration;
@@ -59,10 +63,13 @@ public final class WardrobeStorage {
     /** Whether a player's wardrobe may be loaded here. BUSY: the server they came from is still saving it. */
     public enum Claim { READY, BUSY, FAILED }
 
+    /** The scope of a wardrobe that belongs to no profile. */
+    public static final String PER_PLAYER = "global";
+
     static final int SCHEMA_VERSION = 1;
 
     // bound on a stored index, so one bad row can't make a load allocate millions of slots
-    private static final int MAX_SLOTS = 9 * 64;
+    static final int MAX_SLOTS = 9 * 64;
     private static final Duration HANDOFF_WAIT = Duration.ofSeconds(5);
     private static final Duration HANDOFF_STALE = Duration.ofSeconds(60);
 
@@ -79,6 +86,8 @@ public final class WardrobeStorage {
     private PlayerHandoff handoff;
     private DuplicateServerCheck duplicates;      // null on SQLite
     private RecoveryFile recovery;
+    private String serverId;
+    private final WardrobeRows rows = new WardrobeRows(this);
     private final UnsavedWrites writes = new UnsavedWrites();
     // held while a snapshot of the unsaved writes goes to disk, so an older one never lands last
     private final Object recoveryOrder = new Object();
@@ -110,7 +119,7 @@ public final class WardrobeStorage {
     public boolean connect() {
         try {
             ConfigurationSection storage = plugin.getConfig().getConfigurationSection("storage");
-            String serverId = ServerId.resolve(storage == null ? "" : storage.getString("server-id", ""),
+            this.serverId = ServerId.resolve(storage == null ? "" : storage.getString("server-id", ""),
                     plugin.getDataFolder().toPath());
             this.recovery = new RecoveryFile(DataFile.of(plugin.getDataFolder(), RecoveryFile.NAME));
             recovery.load();
@@ -118,6 +127,7 @@ public final class WardrobeStorage {
                     .poolName("RoyalWardrobe")
                     .sqliteFile("wardrobe.db")
                     .mysqlDatabase("royalwardrobe")
+                    .mysqlMinPoolSize(2)         // a move looks at the player's session while its transaction is open
                     .build(), plugin.getDataFolder(), plugin.getLogger());
             this.db = database.tx();             // patient: a failure here stops the plugin
             this.writer = Executors.newSingleThreadExecutor(r -> {
@@ -126,15 +136,15 @@ public final class WardrobeStorage {
                 return t;
             });
             migrate();
-            PlayerHandoff startup = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
-            startup.createTable();
-            startup.releaseLeftovers();
+            this.handoff = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
+            handoff.createTable();
+            handoff.releaseLeftovers();
             if (database.dialect() == Dialect.MYSQL) {
                 this.duplicates = new DuplicateServerCheck(db, "wardrobe", serverId, plugin.getLogger());
                 duplicates.createTable();
             }
             replayUnsaved();
-            runMoves(recovery.moves(), (move, sets) -> { });
+            finishOldMoves();
             this.db = new TxRunner(database.dataSource(), WRITE_ATTEMPTS);
             this.handoff = new PlayerHandoff(db, "wardrobe", serverId, HANDOFF_STALE);
             return true;
@@ -434,9 +444,14 @@ public final class WardrobeStorage {
     }
 
     private static List<RecoveryFile.StoredSlot> readRows(Connection c, UUID owner, String scope) throws SQLException {
+        return readRows(c, owner, scope, "");
+    }
+
+    static List<RecoveryFile.StoredSlot> readRows(Connection c, UUID owner, String scope, String lockSuffix)
+            throws SQLException {
         List<RecoveryFile.StoredSlot> rows = new ArrayList<>();
         try (PreparedStatement st = c.prepareStatement("SELECT idx, armor, first_worn, active, set_name"
-                + " FROM wardrobe_sets WHERE owner = ? AND scope = ? ORDER BY idx")) {
+                + " FROM wardrobe_sets WHERE owner = ? AND scope = ? ORDER BY idx" + lockSuffix)) {
             st.setString(1, owner.toString());
             st.setString(2, scope);
             try (ResultSet rs = st.executeQuery()) {
@@ -715,100 +730,68 @@ public final class WardrobeStorage {
         }
     }
 
-    /** Remember a move of whole wardrobes, across a restart if need be, until {@link #runMoves} has done it. */
-    public void addMove(RecoveryFile.Move move) {
-        try {
-            recovery.addMove(move);
-        } catch (IOException e) {
-            plugin.getLogger().log(Level.SEVERE, "Could not write " + RecoveryFile.NAME + "; this wardrobe move is"
-                    + " remembered only until the server stops: " + move, e);
-        }
-    }
-
-    public List<RecoveryFile.Move> moves() {
-        return recovery.moves();
-    }
-
-    /**
-     * Carry out these remembered moves. One whose wardrobes still have a failed write waits for the next call.
-     * The caller must have dropped every live copy of the wardrobes involved. Writer thread.
-     */
-    public void runMoves(List<RecoveryFile.Move> moves, java.util.function.ObjIntConsumer<RecoveryFile.Move> done) {
-        for (RecoveryFile.Move move : moves) {
-            if (!recovery.moves().contains(move)) {
-                continue;                        // done by a call queued before this one
-            }
-            UnsavedWrites.Key from = new UnsavedWrites.Key(move.fromOwner(), move.fromScope());
-            UnsavedWrites.Key to = move.isDelete() ? from : new UnsavedWrites.Key(move.toOwner(), move.toScope());
-            if (gaveUp || unsaved.contains(from) || unsaved.contains(to)) {
-                continue;
-            }
+    /** Carry out the moves an older version noted before the server stopped. One the database refuses stays for the next start. */
+    private void finishOldMoves() throws SQLException {
+        for (RecoveryFile.Move move : recovery.moves()) {
+            ProfileKey from = new ProfileKey(move.fromOwner(), move.fromScope());
+            ProfileKey to = move.isDelete() ? null : new ProfileKey(move.toOwner(), move.toScope());
             try {
-                int sets = from.equals(to) && !move.isDelete() ? 0 : move(from, move.isDelete() ? null : to);
-                known.remove(from);
-                known.remove(to);
+                move(from, to);
                 recovery.moveDone(move);
-                if (sets > 0) {
-                    plugin.getLogger().info(move.isDelete()
-                            ? "Deleted " + sets + " wardrobe slot(s) of " + from.owner() + "/" + from.scope() + "."
-                            : "Moved " + sets + " saved set(s) from " + from.owner() + "/" + from.scope() + " to "
-                                    + to.owner() + "/" + to.scope() + ".");
-                }
-                done.accept(move, sets);
+                plugin.getLogger().info((to == null ? "Deleted " : "Moved ") + rows.takenFrom(from)
+                        + " wardrobe slot(s) of " + from + (to == null ? "." : " to " + to + "."));
             } catch (SQLException | IOException e) {
-                plugin.getLogger().log(Level.SEVERE, "Could not finish a wardrobe move, trying again later: " + move, e);
+                if (e instanceof SQLException sql && SqlFailures.isOutage(sql)) {
+                    throw sql;
+                }
+                plugin.getLogger().log(Level.SEVERE, "Could not finish a wardrobe move, trying again at the next start: "
+                        + move, e);
             }
         }
     }
 
-    // rows are moved as they are, a damaged one included. A worn set's armor was on the player and is not ours to move.
-    private int move(UnsavedWrites.Key from, UnsavedWrites.Key to) throws SQLException {
-        return db.inTransaction(tx -> {
-            Connection c = tx.connection();
-            List<RecoveryFile.StoredSlot> rows = readRows(c, from.owner(), from.scope());
-            if (rows.isEmpty()) {
-                return 0;
+    /** Move a wardrobe's sets to another one, or delete them when {@code to} is null. */
+    void move(ProfileKey from, ProfileKey to) throws SQLException {
+        db.inTransaction(tx -> {
+            if (to == null) {
+                rows.delete(tx, from);
+            } else if (!to.equals(from)) {
+                rows.move(tx, from, to, ProfileRows.Why.COOP_PAYOUT);
             }
-            // in a fixed order, so two servers moving at once can't lock each other out
-            List<UnsavedWrites.Key> keys = new ArrayList<>(to == null ? List.of(from) : List.of(from, to));
-            keys.sort(java.util.Comparator.comparing(k -> k.owner() + "/" + k.scope()));
-            for (UnsavedWrites.Key key : keys) {
-                setVersion(c, key.owner(), key.scope(), lockVersion(tx, key.owner(), key.scope()) + 1);
-            }
-            rows = readRows(c, from.owner(), from.scope());
-            java.util.Set<Integer> taken = new java.util.HashSet<>();
-            if (to != null) {
-                readRows(c, to.owner(), to.scope()).forEach(row -> taken.add(row.idx()));
-            }
-            int moved = 0;
-            int next = 0;
-            for (RecoveryFile.StoredSlot row : rows) {
-                if (to == null || row.active() || row.armor() == null || row.armor().isBlank()) {
-                    deleteRow(c, from.owner(), from.scope(), row.idx());
-                    moved += to == null ? 1 : 0;
-                    continue;
-                }
-                while (taken.contains(next)) {
-                    next++;
-                }
-                if (next >= MAX_SLOTS) {
-                    throw new SQLException("no free wardrobe slot left for " + to.owner() + "/" + to.scope());
-                }
-                try (PreparedStatement st = c.prepareStatement("UPDATE wardrobe_sets SET owner = ?, scope = ?, idx = ?"
-                        + " WHERE owner = ? AND scope = ? AND idx = ?")) {
-                    st.setString(1, to.owner().toString());
-                    st.setString(2, to.scope());
-                    st.setInt(3, next);
-                    st.setString(4, from.owner().toString());
-                    st.setString(5, from.scope());
-                    st.setInt(6, row.idx());
-                    st.executeUpdate();
-                }
-                taken.add(next);
-                moved++;
-            }
-            return moved;
+            return null;
         });
+    }
+
+    /** Lets {@code builder} move wardrobes between profiles, on this storage's writer thread. */
+    public ProfileScope.Builder profileRows(ProfileScope.Builder builder) {
+        return builder.perPlayerWord(PER_PLAYER).rows(rows, db, task -> writer.execute(() -> {
+            if (!gaveUp) {                       // stopping during an outage: don't wait for it once more
+                task.run();
+            }
+        }), "royalwardrobe", serverId);
+    }
+
+    /** How many sets the last move or delete took from this wardrobe; asking forgets it. */
+    public int takenFrom(ProfileKey key) {
+        return rows.takenFrom(key);
+    }
+
+    // Writer thread. The caller has dropped every live copy, so nothing is saved on the version forgotten here.
+    void beforeMove(ProfileKey key) throws ProfileRows.NotYetException {
+        UnsavedWrites.Key wardrobe = new UnsavedWrites.Key(key.player(), key.scope());
+        if (gaveUp || unsaved.contains(wardrobe)) {
+            throw new ProfileRows.NotYetException("a change to wardrobe " + key + " is not saved yet");
+        }
+        known.remove(wardrobe);
+    }
+
+    /** Whether another server still has this player's wardrobes open. Call on the writer thread. */
+    boolean openElsewhere(UUID player) throws SQLException {
+        return !handoff.awaitSaved(player, Duration.ZERO).ready();
+    }
+
+    static void raiseVersion(Tx tx, UUID owner, String scope) throws SQLException {
+        setVersion(tx.connection(), owner, scope, lockVersion(tx, owner, scope) + 1);
     }
 
     private static long readVersion(Connection c, UUID owner, String scope, String lockSuffix) throws SQLException {
@@ -913,10 +896,14 @@ public final class WardrobeStorage {
         return true;
     }
 
-    private static long lockVersion(com.mystipixel.royalcommon.storage.Tx tx, UUID owner, String scope)
+    private static long lockVersion(Tx tx, UUID owner, String scope)
             throws SQLException {
-        try (PreparedStatement st = tx.connection().prepareStatement(tx.dialect().insertIgnore()
-                + " INTO wardrobe_versions (owner, scope, version) VALUES (?, ?, 0)")) {
+        // on MySQL the insert locks a row that exists as well; INSERT IGNORE takes a weaker lock there, and two
+        // servers that both hold it would block each other
+        String insert = "INTO wardrobe_versions (owner, scope, version) VALUES (?, ?, 0)";
+        try (PreparedStatement st = tx.connection().prepareStatement(tx.dialect() == Dialect.MYSQL
+                ? "INSERT " + insert + " ON DUPLICATE KEY UPDATE version = version"
+                : "INSERT OR IGNORE " + insert)) {
             st.setString(1, owner.toString());
             st.setString(2, scope);
             st.executeUpdate();
@@ -951,7 +938,7 @@ public final class WardrobeStorage {
         return !w.active() && w.armor().isBlank() && w.firstWorn() <= 0 && w.name() == null;
     }
 
-    private static void deleteRow(Connection c, UUID owner, String scope, int idx) throws SQLException {
+    static void deleteRow(Connection c, UUID owner, String scope, int idx) throws SQLException {
         try (PreparedStatement st = c.prepareStatement(
                 "DELETE FROM wardrobe_sets WHERE owner = ? AND scope = ? AND idx = ?")) {
             st.setString(1, owner.toString());
