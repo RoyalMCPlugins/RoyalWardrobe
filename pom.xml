@@ -27,8 +27,8 @@
             <url>https://repo.extendedclip.com/content/repositories/placeholderapi/</url>
         </repository>
         <repository>
-            <id>royal-common-dev</id>
-            <url>https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven-dev</url>
+            <id>royal-common</id>
+            <url>https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven</url>
         </repository>
     </repositories>
 
@@ -70,12 +70,12 @@
         <dependency>
             <groupId>com.github.joogiebear</groupId>
             <artifactId>royal-common</artifactId>
-            <version>2026.52.0-dev.16</version>
+            <version>2026.53.0</version>
         </dependency>
         <dependency>
             <groupId>com.github.joogiebear</groupId>
             <artifactId>royal-common</artifactId>
-            <version>2026.52.0-dev.16</version>
+            <version>2026.53.0</version>
             <classifier>tests</classifier>
             <scope>test</scope>
         </dependency>
