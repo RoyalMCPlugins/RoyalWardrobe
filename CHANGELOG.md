@@ -1,3 +1,15 @@
+## 2026.53.0 - 2026-12-28
+
+A small update for servers with RoyalSkyblock. Without RoyalSkyblock nothing changes.
+
+### Before you update
+- Back up `plugins/RoyalWardrobe/` and your database, as before any update. No settings or database tables change, so you can go back to 2026.52.3. Coming from an older version? Read the notes of the versions in between first.
+- **If you use RoyalSkyblock, update both together.** RoyalSkyblock 2026.52.2 and newer still work, but 2026.53.0 is best.
+- If several servers share one database, stop them all and update them together.
+
+### Fixes
+- Sets from before RoyalSkyblock are moved to a player's profile more safely.
+
 ## 2026.52.3 - 2026-12-26
 
 This version makes wardrobes work better with RoyalSkyblock profiles and coops. Without RoyalSkyblock, wardrobes work as before.
